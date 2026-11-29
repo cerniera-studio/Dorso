@@ -18,7 +18,6 @@ import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import androidx.window.layout.WindowLayoutInfo
 import com.cerniera.kit.Card
-import com.cerniera.kit.ChoiceList
 import com.cerniera.kit.eyebrow
 import com.cerniera.kit.Crash
 import com.cerniera.kit.Kit
@@ -206,34 +205,7 @@ class ReaderActivity : Activity() {
     // ---- Paper
 
     /** The paper the book is printed on: night, sepia, white, or the phone's light. */
-    private fun showPaper() {
-        val tones = Stock.Tone.values()
-        val phoneDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_NO
-        Sheet.show(this, "Paper") { sh ->
-            sh.body.addView(ChoiceList(this, tones.map { t ->
-                Triple(t.title, t.detail, { c: android.graphics.Canvas, r: android.graphics.RectF -> samplePage(c, r, Stock.sample(t, phoneDark)) })
-            }, tones.indexOf(Stock.tone)) { i ->
-                Stock.save(this, tones[i])
-                setStock()
-                reader.postDelayed({ sh.dismiss() }, 320)
-            })
-        }
-    }
-
-    /** A swatch: a scrap of the page in that stock, a few lines of type and a capital. */
-    private fun samplePage(c: android.graphics.Canvas, r: android.graphics.RectF, colours: IntArray) {
-        c.drawColor(colours[0])
-        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = colours[1]; typeface = Kit.display(this@ReaderActivity); textSize = r.height() * .52f
-        }
-        c.drawText("Aa", r.left + r.width() * .14f, r.top + r.height() * .62f, p)
-        p.strokeWidth = px(1.5f).toFloat(); p.color = withAlpha(colours[1] and 0xFFFFFF, .42f)
-        val x0 = r.left + r.width() * .58f; val x1 = r.right - r.width() * .1f
-        for (k in 0..3) {
-            val y = r.top + r.height() * (.3f + k * .14f)
-            c.drawLine(x0, y, if (k == 3) x0 + (x1 - x0) * .55f else x1, y, p)
-        }
-    }
+    private fun showPaper() = Options.paper(this) { setStock() }
 
     /** Sets the page in the chosen stock, keeping your place, and repaints the trim to match. */
     private fun setStock() {
@@ -400,21 +372,32 @@ class ReaderActivity : Activity() {
         Guide.show(this)
     }
 
-    /** What doesn't need a place on the trim: sound, tap to turn, the paper, how to read. */
+    /**
+     * What doesn't need a place on the trim, in the family's settings order and the shelf's words:
+     * Reading (tap to turn), The page (paper, sound), then how to read.
+     */
     private fun showSettings() {
         Sheet.show(this, "Settings") { sh ->
-            val card = Card(this)
-            card.row(Row(this, "Sound of the pages", "Real page recordings; silent when the phone is", Toggle(this, paper.on) { on ->
-                paper.on = on; prefs().edit().putBoolean("sound", on).apply(); if (on) paper.turn(false)
+            fun head(t: String, first: Boolean = false) = sh.body.addView(eyebrow(t), LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = px(8); if (!first) topMargin = px(22)
+            })
+            head("Reading", first = true)
+            val reading = Card(this)
+            reading.row(Row(this, "Tap to turn", Options.TAP_TURN_NOTE, Toggle(this, reader.tapTurns) { on ->
+                reader.tapTurns = on; Options.setTapTurns(this, on)
             }))
-            card.row(Row(this, "Tap to turn", "Tap a page's outer edge to turn it, as well as by hand", Toggle(this, reader.tapTurns) { on ->
-                reader.tapTurns = on; prefs().edit().putBoolean("tapTurns", on).apply()
+            sh.body.addView(reading)
+            head("The page")
+            val look = Card(this)
+            look.row(Row(this, "Paper", Stock.tone.title, null) { sh.dismiss(); showPaper() })
+            look.row(Row(this, "Sound of the pages", Options.SOUND_NOTE, Toggle(this, paper.on) { on ->
+                paper.on = on; Options.setSound(this, on); if (on) paper.turn(false)
             }))
-            card.row(Row(this, "Paper", Stock.tone.title, null) { sh.dismiss(); showPaper() })
-            sh.body.addView(card)
+            sh.body.addView(look)
+            head("How to read")
             val help = Card(this)
-            help.row(Row(this, "How to read", "Turning, the ribbon, selecting, marking, folding a corner", null) { sh.dismiss(); Guide.show(this) })
-            sh.body.addView(help, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(14) })
+            help.row(Row(this, "How to read", Options.GUIDE_NOTE, null) { sh.dismiss(); Guide.show(this) })
+            sh.body.addView(help)
         }
     }
 

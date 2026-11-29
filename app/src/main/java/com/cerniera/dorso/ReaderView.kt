@@ -73,7 +73,7 @@ import org.json.JSONObject
  *   paper; otherwise it settles back. A tap lifts it from the lower corner the same way.
  * - Concentrato: turn quickly and the running heads and folios fall away, leaving only text; they
  *   return when you stop.
- * - Giulietta: no toolbar. Touch the top edge for type and the shelf; touch the spine for the shelf.
+ * - Giulietta: no toolbar. Pull the ribbon (or touch the top edge) for type, paper, marks and settings; touch the spine for the shelf.
  */
 class ReaderView(c: Context) : View(c) {
 

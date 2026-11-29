@@ -14,6 +14,7 @@ import android.widget.TextView
 import com.cerniera.kit.Card
 import com.cerniera.kit.Crash
 import com.cerniera.kit.Kit
+import com.cerniera.kit.Tier
 import com.cerniera.kit.Row
 import com.cerniera.kit.Screen
 import com.cerniera.kit.Sheet
@@ -53,24 +54,24 @@ class MainActivity : Activity() {
         })
 
         shelf = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        screen.section("On the shelf")
+        screen.section("On the shelf", Tier.APP)
         screen.add(shelf)
 
         note = text("", 13.5f, Kit.MUTED).apply { setPadding(px(4), px(10), 0, 0); visibility = View.GONE }
-        screen.section("Add a link")
+        screen.section("Add a link", Tier.APP)
         val link = field("Paste a link")
         screen.add(link)
         screen.add(primary("Save to the shelf") { save(link.text.toString()); link.setText("") }, px(12))
         screen.add(note)
 
         accounts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        screen.section("Signed in")
+        screen.section("Signed in", Tier.APP)
         screen.add(accounts)
         screen.add(text("Sign in to a site you subscribe to and Dorso reads its full articles as you. Your sign-in stays in Dorso on this phone.", 12.5f, Kit.MUTED).apply {
             setPadding(px(4), px(10), 0, 0)
         })
 
-        screen.section("Doctrine")
+        screen.section("Doctrine", Tier.NOTES)
         screen.add(doctrineCard(DOCTRINE_NOTES))
 
         setContentView(screen.root)

@@ -15,6 +15,7 @@ import com.cerniera.kit.Card
 import com.cerniera.kit.Crash
 import com.cerniera.kit.Kit
 import com.cerniera.kit.Tier
+import com.cerniera.kit.Toggle
 import com.cerniera.kit.Row
 import com.cerniera.kit.Screen
 import com.cerniera.kit.Sheet
@@ -37,6 +38,8 @@ class MainActivity : Activity() {
     private lateinit var shelf: LinearLayout
     private lateinit var note: TextView
     private lateinit var accounts: LinearLayout
+    private lateinit var reading: LinearLayout
+    private lateinit var page: LinearLayout
     private var busy = false
 
     override fun onCreate(saved: Bundle?) {
@@ -53,6 +56,9 @@ class MainActivity : Activity() {
             setPadding(px(4), px(8), 0, px(14))
         })
 
+        // How to reach the page settings, before anything else (29 Nov 2026)
+        screen.add(Options.ribbonCard(this))
+
         shelf = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         screen.section("On the shelf", Tier.APP)
         screen.add(shelf)
@@ -64,12 +70,21 @@ class MainActivity : Activity() {
         screen.add(primary("Save to the shelf") { save(link.text.toString()); link.setText("") }, px(12))
         screen.add(note)
 
+        // The page settings, as in the book's Settings sheet: Reading (app), The page (look)
+        reading = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        screen.section("Reading", Tier.APP)
+        screen.add(reading)
+
         accounts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         screen.section("Signed in", Tier.APP)
         screen.add(accounts)
         screen.add(text("Sign in to a site you subscribe to and Dorso reads its full articles as you. Your sign-in stays in Dorso on this phone.", 12.5f, Kit.MUTED).apply {
             setPadding(px(4), px(10), 0, 0)
         })
+
+        page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        screen.section("The page", Tier.LOOK)
+        screen.add(page)
 
         screen.section("Doctrine", Tier.NOTES)
         screen.add(doctrineCard(DOCTRINE_NOTES))
@@ -86,6 +101,7 @@ class MainActivity : Activity() {
         if (!::shelf.isInitialized) return
         fill()
         fillAccounts()
+        fillOptions()
     }
 
     private fun handle(i: Intent) {
@@ -234,6 +250,24 @@ class MainActivity : Activity() {
         accounts.addView(card)
     }
 
+    /** Reading (type size, tap to turn) and The page (paper, sound): the book reads them as it opens. */
+    private fun fillOptions() {
+        Stock.load(this)
+        reading.removeAllViews()
+        val r = Card(this)
+        r.row(Row(this, "Type size", Options.typeLabel(Options.typeStep(this)) + " · A− and A+ on the trim too", Options.stepper(this) { d ->
+            Options.setTypeStep(this, Options.typeStep(this) + d); fillOptions()
+        }))
+        r.row(Row(this, "Tap to turn", Options.TAP_TURN_NOTE, Toggle(this, Options.tapTurns(this)) { on -> Options.setTapTurns(this, on) }))
+        reading.addView(r)
+
+        page.removeAllViews()
+        val p = Card(this)
+        p.row(Row(this, "Paper", Stock.tone.title + " · " + Stock.tone.detail, null) { Options.paper(this) { fillOptions() } })
+        p.row(Row(this, "Sound of the pages", Options.SOUND_NOTE, Toggle(this, Options.sound(this)) { on -> Options.setSound(this, on) }))
+        page.addView(p)
+    }
+
     private fun say(s: String) { note.text = s; note.visibility = View.VISIBLE }
 
     private fun fill() {
@@ -273,7 +307,7 @@ class MainActivity : Activity() {
         val DOCTRINE_NOTES = listOf(
             "The monolithic membrane" to "The spread is one sheet folded at the spine: a turn carries both pages together, and the arriving page follows the leaving one a little behind.",
             "Concentrato" to "Turn quickly and the running heads and page numbers fall away, leaving only the text; they return when you stop.",
-            "Giulietta" to "No toolbar. Touch the top edge for type size and the shelf; touch the spine to close the book.",
+            "Giulietta" to "No toolbar. Pull the ribbon at the head of the spine, or tap the top of a page, for type size, paper, marks and settings; tap the spine to close the book.",
             "Every shape" to "One page on the upright cover; two short pages on the turned cover; one page each side of the crease when open, the gutter wider than the crease and the camera hole kept clear.",
         )
     }

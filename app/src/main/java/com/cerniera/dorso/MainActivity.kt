@@ -19,7 +19,6 @@ import com.cerniera.kit.Toggle
 import com.cerniera.kit.Row
 import com.cerniera.kit.Screen
 import com.cerniera.kit.Sheet
-import com.cerniera.kit.doctrineCard
 import com.cerniera.kit.field
 import com.cerniera.kit.primary
 import com.cerniera.kit.px
@@ -59,6 +58,10 @@ class MainActivity : Activity() {
         // How to reach the page settings, before anything else (29 Nov 2026)
         screen.add(Options.ribbonCard(this))
 
+        // How it works (30 Nov 2026): folded, under how to reach the page settings. These notes sat at
+        // the foot inside the doctrine card; the doctrine itself now lives on the studio's site only.
+        screen.add(howItWorks("The spread, turning fast, and every shape", DOCTRINE_NOTES), px(12))
+
         shelf = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         screen.section("On the shelf", Tier.APP)
         screen.add(shelf)
@@ -86,8 +89,6 @@ class MainActivity : Activity() {
         screen.section("The page", Tier.LOOK)
         screen.add(page)
 
-        screen.section("Doctrine", Tier.NOTES)
-        screen.add(doctrineCard(DOCTRINE_NOTES))
 
         setContentView(screen.root)
         seedOnce()
@@ -305,10 +306,20 @@ class MainActivity : Activity() {
     companion object {
         const val SAMPLE_URL = "dorso://sample"
         val DOCTRINE_NOTES = listOf(
-            "The monolithic membrane" to "The spread is one sheet folded at the spine: a turn carries both pages together, and the arriving page follows the leaving one a little behind.",
-            "Concentrato" to "Turn quickly and the running heads and page numbers fall away, leaving only the text; they return when you stop.",
-            "Giulietta" to "No toolbar. Pull the ribbon at the head of the spine, or tap the top of a page, for type size, paper, marks and settings; tap the spine to close the book.",
+            "One sheet" to "The spread is one sheet folded at the spine: a turn carries both pages together, and the arriving page follows the leaving one a little behind.",
+            "Turning fast" to "Turn quickly and the running heads and page numbers fall away, leaving only the text; they return when you stop.",
+            "No toolbar" to "No toolbar. Pull the ribbon at the head of the spine, or tap the top of a page, for type size, paper, marks and settings; tap the spine to close the book.",
             "Every shape" to "One page on the upright cover; two short pages on the turned cover; one page each side of the crease when open, the gutter wider than the crease and the camera hole kept clear.",
         )
     }
 }
+
+/** How it works (30 Nov 2026): a folded card of plain notes, near the top of the page. */
+fun android.content.Context.howItWorks(sub: String, notes: List<Pair<String, String>>): android.view.View =
+    com.cerniera.kit.Fold(this, "How it works", sub).apply {
+        val ctx = this@howItWorks
+        notes.forEachIndexed { i, (name, words) ->
+            body.addView(ctx.text(name, 15f, Kit.INK, 500), android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.px(if (i == 0) 2 else 14) })
+            body.addView(ctx.text(words, 13.5f, Kit.MUTED, 400), android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.px(3) })
+        }
+    }

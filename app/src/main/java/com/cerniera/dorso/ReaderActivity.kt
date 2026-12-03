@@ -374,14 +374,18 @@ class ReaderActivity : Activity() {
 
     /**
      * What doesn't need a place on the trim, in the family's settings order and the shelf's words:
-     * Reading (tap to turn), The page (paper, sound), then how to read.
+     * How to read first, as every app's How it works (30 Nov 2026), then Reading (tap to turn), then
+     * The page (paper, sound).
      */
     private fun showSettings() {
         Sheet.show(this, "Settings") { sh ->
-            fun head(t: String, first: Boolean = false) = sh.body.addView(eyebrow(t), LinearLayout.LayoutParams(-1, -2).apply {
-                bottomMargin = px(8); if (!first) topMargin = px(22)
+            fun head(t: String) = sh.body.addView(eyebrow(t), LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = px(8); topMargin = px(22)
             })
-            head("Reading", first = true)
+            val help = Card(this)
+            help.row(Row(this, "How to read", Options.GUIDE_NOTE, null) { sh.dismiss(); Guide.show(this) })
+            sh.body.addView(help)
+            head("Reading")
             val reading = Card(this)
             reading.row(Row(this, "Tap to turn", Options.TAP_TURN_NOTE, Toggle(this, reader.tapTurns) { on ->
                 reader.tapTurns = on; Options.setTapTurns(this, on)
@@ -394,10 +398,6 @@ class ReaderActivity : Activity() {
                 paper.on = on; Options.setSound(this, on); if (on) paper.turn(false)
             }))
             sh.body.addView(look)
-            head("How to read")
-            val help = Card(this)
-            help.row(Row(this, "How to read", Options.GUIDE_NOTE, null) { sh.dismiss(); Guide.show(this) })
-            sh.body.addView(help)
         }
     }
 

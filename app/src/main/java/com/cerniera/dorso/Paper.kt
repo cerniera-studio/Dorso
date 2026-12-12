@@ -48,5 +48,14 @@ class Paper(context: Context) {
         pool.play(takes[Random.nextInt(takes.size)], .3f, .3f, 1, 0, 1.55f + Random.nextFloat() * .15f)
     }
 
+    /**
+     * A tissue turned (Tavole): glassine is light and crisp, so the same paper, much quieter, quicker
+     * and higher, with no body to it.
+     */
+    fun tissue() {
+        if (!on || audio?.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
+        pool.play(takes[Random.nextInt(takes.size)], .2f, .2f, 1, 0, 1.4f + Random.nextFloat() * .12f)
+    }
+
     fun release() = pool.release()
 }

@@ -155,16 +155,25 @@ class MainActivity : Activity() {
         // For the emulator walk: open the sample straight into the reader
         if (i.getStringExtra("open") == "sample") Store.all(this).firstOrNull { it.url == SAMPLE_URL }?.let { a ->
             i.getStringExtra("at")?.toIntOrNull()?.let { a.offset = it; Store.put(this, a) }
-            ReaderActivity.open(this, a.id)
+            val plate = i.getStringExtra("plate")?.toIntOrNull()
+            if (plate != null) startActivity(Intent(this, ReaderActivity::class.java).putExtra(ReaderActivity.EXTRA_ID, a.id).putExtra("plate", plate - 1))
+            else ReaderActivity.open(this, a.id)
         }
     }
 
     /** The sample read, so the shelf is never empty on first open. */
     private fun seedOnce() {
         val p = getSharedPreferences("dorso", MODE_PRIVATE)
-        if (p.getBoolean("seeded", false)) return
-        Store.put(this, sample())
-        p.edit().putBoolean("seeded", true).apply()
+        if (p.getInt("sampleV", 0) >= SAMPLE_V) return
+        // The sample's plates (Tavole, 12 Dec 2026): two drawings, kept like any read's
+        val dir = Plates.dir(this, "sample").apply { mkdirs() }
+        for (n in listOf("plate-1.jpg", "plate-2.jpg")) runCatching { assets.open(n).use { i -> java.io.File(dir, n).outputStream().use { i.copyTo(it) } } }
+        val fresh = sample()
+        // Already on the shelf: the new text and plates, keeping where you are and what you marked
+        // (plates add no text, so places and marks stay true)
+        val had = if (p.getBoolean("seeded", false)) Store.get(this, "sample") else null
+        Store.put(this, had?.let { fresh.copy(offset = it.offset, progress = it.progress, openedAt = it.openedAt, marks = it.marks, cover = it.cover, notes = it.notes) } ?: fresh)
+        p.edit().putBoolean("seeded", true).putInt("sampleV", SAMPLE_V).apply()
     }
 
     private fun sample(): Article {
@@ -174,6 +183,7 @@ class MainActivity : Activity() {
         raw.split("\n").map { it.trim() }.filter { it.isNotEmpty() }.forEachIndexed { i, l ->
             when {
                 l.startsWith("# ") -> title = l.removePrefix("# ")
+                l.startsWith("@plate ") -> l.removePrefix("@plate ").split(" | ", limit = 2).let { blocks += Block(Block.PLATE, it.getOrElse(1) { "" }, it[0].trim()) }
                 i == 1 && l.startsWith("## ") -> byline = l.removePrefix("## ")
                 l.startsWith("## ") -> blocks += Block(Block.HEAD, l.removePrefix("## "))
                 else -> blocks += Block(Block.PARA, l)
@@ -196,13 +206,20 @@ class MainActivity : Activity() {
         say("Fetching the page…")
         Thread {
             val r = Fetch.article(this, url)
+            // A second fetch replaces the preview, keeping its place on the shelf
+            val got = r.article?.let { a -> if (had != null) a.copy(id = had.id, savedAt = had.savedAt) else a }
+            val worse = got != null && had != null && r.teaser && had.words >= got.words
+            // Tavole: the pictures come with the read, fetched once as plates into its own folder
+            val withPlates = if (got != null && !worse && got.blocks.any { it.kind == Block.PLATE }) {
+                main.post { say("Fetching the pictures…") }
+                Plates.fetch(this, got, url)
+            } else got
             main.post {
                 busy = false
                 val a = r.article
-                if (a == null) { say(r.problem ?: "Couldn't read that page."); return@post }
-                // A second fetch replaces the preview, keeping its place on the shelf
-                val kept = if (had != null) a.copy(id = had.id, savedAt = had.savedAt) else a
-                if (had != null && r.teaser && had.words >= a.words) { say(teaserNote(url, had.words)); return@post }
+                if (a == null || withPlates == null) { say(r.problem ?: "Couldn't read that page."); return@post }
+                val kept = withPlates
+                if (worse) { say(teaserNote(url, had!!.words)); return@post }
                 Store.put(this, kept)
                 Nightstand.refresh(this)
                 say(if (r.teaser) teaserNote(url, a.words) else "Saved: ${a.title}.")
@@ -305,6 +322,8 @@ class MainActivity : Activity() {
 
     companion object {
         const val SAMPLE_URL = "dorso://sample"
+        /** The sample's edition: a higher number replaces the copy on the shelf (2: with plates). */
+        const val SAMPLE_V = 2
         val DOCTRINE_NOTES = listOf(
             "One sheet" to "The spread is one sheet folded at the spine: a turn carries both pages together, and the arriving page follows the leaving one a little behind.",
             "Turning fast" to "Turn quickly and the running heads and page numbers fall away, leaving only the text; they return when you stop.",

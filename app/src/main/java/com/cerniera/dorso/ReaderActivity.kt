@@ -146,7 +146,7 @@ class ReaderActivity : Activity() {
             it.hide(WindowInsets.Type.systemBars())
             it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        reader.show(a)
+        reader.show(a, intent.getIntExtra("plate", -1))
     }
 
     private lateinit var paper: Paper

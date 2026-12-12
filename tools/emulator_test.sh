@@ -186,6 +186,33 @@ adb exec-out screencap -p > shot-signin.png
 if adb shell dumpsys activity activities | grep -q "SignInActivity"; then echo "::notice::sign-in page opened"; else echo "::warning::sign-in page not in front"; fi
 adb shell input keyevent KEYCODE_BACK; sleep 1; adb shell input keyevent KEYCODE_BACK; sleep 1
 
+# Tavole (12 Dec 2026): pictures as plates. The sample's frontispiece, and its second plate under
+# its tissue; the tissue taken by its fore-edge and turned by hand (photographed lifting, the plate
+# showing through it); the plate uncovered. The place in the text must not move on a plate's
+# leaves, and the plate must stay open through night and a turn of the phone.
+size 1503 1568
+adb shell am start -W -n $PKG/.MainActivity --es open sample --es plate 1 >/dev/null; sleep 5
+adb exec-out screencap -p > shot-plate-frontispiece.png
+adb shell input keyevent KEYCODE_BACK; sleep 2
+adb shell am start -W -n $PKG/.MainActivity --es open sample --es plate 2 >/dev/null; sleep 5
+adb exec-out screencap -p > shot-plate-tissue.png
+if [ "$(field onPlate)" = "2:tissue" ]; then echo "::notice::plate 2 opens under its tissue"; else echo "::error::plate 2 not under its tissue (onPlate=$(field onPlate))"; fail=1; fi
+b=$(offset)
+adb shell input motionevent DOWN 1440 1250
+for i in 1 2 3 4 5 6; do adb shell input motionevent MOVE $(( 1440 - 90 * i )) $(( 1250 - 40 * i )); done
+sleep 0.4; adb exec-out screencap -p > shot-plate-lifting.png
+adb shell input motionevent MOVE 120 1010; adb shell input motionevent UP 120 1010
+sleep 2; adb exec-out screencap -p > shot-plate.png
+if [ "$(field onPlate)" = "2:plate" ]; then echo "::notice::the tissue turned: plate 2 uncovered"; else echo "::error::the tissue did not turn (onPlate=$(field onPlate))"; fail=1; fi
+if [ "$(offset)" = "$b" ]; then echo "::notice::the place in the text kept on the plate ($b)"; else echo "::error::the place moved on a plate ($b -> $(offset))"; fail=1; fi
+adb shell cmd uimode night yes; sleep 3; adb exec-out screencap -p > shot-plate-night.png
+adb shell cmd uimode night no; sleep 3
+size 1568 1503; sleep 2; adb exec-out screencap -p > shot-plate-turned.png
+if [ "$(field onPlate)" = "2:plate" ]; then echo "::notice::the plate stays open through a turn"; else echo "::error::the plate closed on a turn (onPlate=$(field onPlate))"; fail=1; fi
+if crashed; then echo "::error::crash on the plates"; fail=1; fi
+adb shell input keyevent KEYCODE_BACK; sleep 2
+size 1503 1568
+
 # On the nightstand: the widget drawn at a matrix of sizes (portrait, landscape, square, small, large;
 # cover and main screen sizes) in three finishes over a wallpaper-like ground, each kept as drawn
 # The family's size matrix (Kit Grammar, 22 Nov 2026), the same sizes Fold Widgets draws

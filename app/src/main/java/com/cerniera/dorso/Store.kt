@@ -5,9 +5,13 @@ import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** One block of an article: a paragraph, a heading or a quotation. */
-data class Block(val kind: Int, val text: String) {
-    companion object { const val PARA = 0; const val HEAD = 1; const val QUOTE = 2 }
+/**
+ * One block of an article: a paragraph, a heading or a quotation, or a picture ([PLATE], Tavole,
+ * 12 Dec 2026). A plate's [text] is its caption and [img] its picture: the address it came from
+ * until it is fetched, then the file's name in the read's own plates folder ([Plates]).
+ */
+data class Block(val kind: Int, val text: String, val img: String = "") {
+    companion object { const val PARA = 0; const val HEAD = 1; const val QUOTE = 2; const val PLATE = 3 }
 }
 
 /**
@@ -25,7 +29,9 @@ data class Article(
     /** Highlighted and underlined passages, by character range in the reader's text. */
     val notes: MutableList<Note> = mutableListOf(),
 ) {
-    val words get() = blocks.sumOf { b -> b.text.split(' ').count { it.isNotBlank() } }
+    val words get() = blocks.filter { it.kind != Block.PLATE }.sumOf { b -> b.text.split(' ').count { it.isNotBlank() } }
+    /** The pictures, in the order they stood in the article. */
+    val plates get() = blocks.filter { it.kind == Block.PLATE && it.img.isNotEmpty() }
     val minutes get() = (words / 230).coerceAtLeast(1)
 }
 
@@ -56,7 +62,7 @@ object Store {
 
     fun put(c: Context, a: Article) { File(dir(c), "${a.id}.json").writeText(write(a).toString()) }
 
-    fun remove(c: Context, id: String) { File(dir(c), "$id.json").delete() }
+    fun remove(c: Context, id: String) { File(dir(c), "$id.json").delete(); Plates.dir(c, id).deleteRecursively() }
 
     fun byUrl(c: Context, url: String): Article? = all(c).firstOrNull { it.url == url }
 
@@ -66,13 +72,13 @@ object Store {
         put("cover", a.cover)
         put("notes", JSONArray().apply { a.notes.forEach { n -> put(JSONArray().put(n.start).put(n.end).put(n.kind)) } })
         put("marks", JSONArray().apply { a.marks.forEach { m -> put(JSONArray().put(m.offset).put(m.along.toDouble()).put(m.down.toDouble())) } })
-        put("blocks", JSONArray().apply { a.blocks.forEach { b -> put(JSONObject().put("k", b.kind).put("t", b.text)) } })
+        put("blocks", JSONArray().apply { a.blocks.forEach { b -> put(JSONObject().put("k", b.kind).put("t", b.text).apply { if (b.img.isNotEmpty()) put("i", b.img) }) } })
     }
 
     private fun read(s: String): Article {
         val o = JSONObject(s)
         val arr = o.getJSONArray("blocks")
-        val blocks = (0 until arr.length()).map { i -> arr.getJSONObject(i).let { Block(it.getInt("k"), it.getString("t")) } }
+        val blocks = (0 until arr.length()).map { i -> arr.getJSONObject(i).let { Block(it.getInt("k"), it.getString("t"), it.optString("i")) } }
         return Article(o.getString("id"), o.getString("url"), o.getString("title"), o.optString("byline"), o.optString("site"),
             blocks, o.getLong("savedAt"), o.optInt("offset"), o.optDouble("progress", 0.0).toFloat(), o.optLong("openedAt"),
             o.optJSONArray("marks")?.let { m -> (0 until m.length()).map { i -> m.getJSONArray(i).let { Mark(it.getInt(0), it.getDouble(1).toFloat(), it.getDouble(2).toFloat()) } }.toMutableList() }

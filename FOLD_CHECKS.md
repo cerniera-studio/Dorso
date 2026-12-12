@@ -22,6 +22,14 @@ Things the emulator can't show, checked by hand on the Galaxy Z Fold 8 Ultra. Of
 - [ ] Holding a word near the right margin of a justified line takes that word, not its neighbour
 - [ ] Tapping the spine gives a small tick and goes back to the shelf
 
+## Plates (Tavole)
+
+- [ ] A shared article with pictures comes back with its plates: each after the page where it stood, under a tissue
+- [ ] The plate reads softly through the tissue; the tissue turns by hand, lighter and quieter than a page, the plate showing through it as it goes
+- [ ] Turned, the tissue lies on the facing page with the plate's faint mirrored offset
+- [ ] The platemark, "PLATE II" in champagne and the slanted caption sit well in Sepia, White and Night
+- [ ] The sample opens on its frontispiece under its tissue (a new copy of the sample, read from the start)
+
 ## Cover screen
 
 - [ ] The six jackets swipe in turn; a tap lifts the corner and says to unfold

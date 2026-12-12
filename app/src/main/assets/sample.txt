@@ -1,5 +1,6 @@
 # The spine
 ## Cerniera · Dorso
+@plate plate-1.jpg | The Van de Graaf canon: a spread divided so that its text blocks and margins share the proportions of the page itself. (Drawing: Dorso)
 A book is two pages held open by a spine. Everything else about it, the paper, the type, the weight in the hand, follows from that one fact. The eye reads down one page, crosses the gutter without noticing, and carries on down the next. The gutter is never read. It is simply where the book bends.
 
 For most of the last twenty years we have read long things on glass that does not bend, and the glass has taught us to scroll. Scrolling is good for a feed. It is less good for an argument that takes forty minutes to make, because nothing on a scrolling page tells you where you are. There is no left page and right page, no folio at the foot, no sense that the thing in your hands has a shape. You keep your place with your thumb, and when the thumb lets go the place is gone.
@@ -23,9 +24,14 @@ There is no toolbar. A book does not have one, and a toolbar on a page is one mo
 
 Turn the pages slowly and the running heads and page numbers stay. Flick quickly through a chapter and they fall away, leaving only the text, then return when you stop. Speed empties the page; stillness fills it again.
 
+@plate plate-2.jpg | A leaf rolled over a soft cylinder square to the hand's pull, the fold running wherever the hand sets it. (Drawing: Dorso)
+
 ## Where the reading comes from
 Dorso does not browse. You find things where you already find them, in Medium, The Athletic, Reddit or the browser, and share them to Dorso. It fetches the page, keeps the article and drops the rest: the menus, the related links, the advertising, the invitation to subscribe. What is left is kept on the phone, so it reads the same on a train with no signal.
 
 Some of what you read sits behind a sign-in. For now, those pages arrive as their public teaser, and Dorso says so. Reading them through your own session is the next thing to build.
 
 A book is two pages held open by a spine. This one happens to be made of glass.
+
+## Plates
+Pictures come back as plates. Each is printed on a leaf of its own, under a tissue you turn first, and follows the page where it stood, so a picture never breaks a line or your place. A picture that stood before the first paragraph is the frontispiece, and meets you when the book first opens.

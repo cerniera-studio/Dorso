@@ -18,7 +18,7 @@ import org.jsoup.nodes.Element
 object Fetch {
     class Result(val article: Article?, val problem: String?, val teaser: Boolean = false)
 
-    private const val UA = "Mozilla/5.0 (Linux; Android 16; SM-F976B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0 Mobile Safari/537.36"
+    const val UA = "Mozilla/5.0 (Linux; Android 16; SM-F976B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0 Mobile Safari/537.36"
 
     /** The first web link in shared text ("Title https://…" from most apps). */
     fun linkIn(text: String?): String? = text?.let { Regex("""https?://\S+""").find(it)?.value?.trimEnd('.', ',', ')', '"', '\'') }
@@ -93,7 +93,21 @@ object Fetch {
 
     private fun blocksOf(root: Element): List<Block> {
         val out = ArrayList<Block>()
-        for (e in root.select(KEEP.joinToString(","))) {
+        val seen = HashSet<String>()
+        // Figures that gave a plate: their caption goes with the plate, not into the text
+        val plated = HashSet<Element>()
+        for (e in root.select(KEEP.joinToString(",") + ",img")) {
+            if (e.tagName() == "img") {
+                val src = Plates.source(e) ?: continue
+                if (!seen.add(Plates.key(src))) continue
+                val fig = e.parents().firstOrNull { it.tagName() == "figure" }
+                val cap = (fig?.selectFirst("figcaption")?.text() ?: "").replace(Regex("\\s+"), " ").trim()
+                fig?.let { plated += it }
+                out += Block(Block.PLATE, cap, src)
+                continue
+            }
+            // A plate's own caption, already with its plate
+            if (e.parents().any { it in plated }) continue
             // Text inside a kept parent (a paragraph in a quotation) is read with its parent
             if (e.parents().any { it.tagName() in KEEP }) continue
             val t = e.text().replace(Regex("\\s+"), " ").trim()

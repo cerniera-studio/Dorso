@@ -185,10 +185,16 @@ class ReaderView(c: Context) : View(c) {
     private var chromeAnim: ValueAnimator? = null
     private val restoreChrome = Runnable { fadeChrome(1f, Kit.SETTLE) }
 
-    fun show(a: Article) {
+    fun show(a: Article, plate: Int = -1) {
+        // The same read shown again (a new paper, a new light) keeps a plate that was open
+        if (article?.id != a.id) held = null
         article = a
         offset = a.offset.coerceAtLeast(0)
+        loadPlates(a)
         text = build(a)
+        // A new read with a frontispiece opens on it, under its tissue, as a book does
+        if (held == null && a.progress == 0f && a.offset == 0 && plateFront.firstOrNull() == true) held = Pager.code(0, Pager.TISSUE)
+        if (plate >= 0 && plate < plateFiles.size) held = Pager.code(plate, Pager.TISSUE)
         relayout()
     }
 
@@ -212,7 +218,15 @@ class ReaderView(c: Context) : View(c) {
         s = sb.length; sb.append('\n'); span(Rel(.9f), s)
         var indent = false
         var opened = false
+        var body = false
+        val at = ArrayList<Int>(); val front = ArrayList<Boolean>()
         for (b in a.blocks) {
+            if (b.kind == Block.PLATE) {
+                // Tavole: a plate never sits in the text. Only where it stood is kept: it follows that page
+                if (b.img in usablePlates) { at += sb.length; front += !body }
+                continue
+            }
+            body = true
             when (b.kind) {
                 Block.HEAD -> {
                     s = sb.length; sb.append('\n'); span(Rel(.6f), s)
@@ -248,6 +262,7 @@ class ReaderView(c: Context) : View(c) {
                 }
             }
         }
+        plateAt = at.toIntArray(); plateFront = front.toBooleanArray()
         return sb
     }
 
@@ -417,10 +432,18 @@ class ReaderView(c: Context) : View(c) {
         val anchorLine = lay.getLineForOffset(offset.coerceIn(0, body.length))
         starts = Pager.pages(tops, bottoms, textRects[0].height(), anchorLine)
         val anchorPage = Pager.pageOf(starts, anchorLine)
-        spreads = Pager.spreads(starts.size, anchorPage, if (mode == Mode.SINGLE) 1 else 2)
-        spread = Pager.spreadOf(spreads, anchorPage)
+        val per = if (mode == Mode.SINGLE) 1 else 2
+        // Tavole: each plate follows the page where it stood (the text before it), on leaves of its own
+        val after = IntArray(plateAt.size) { j ->
+            if (plateFront[j]) -1 else Pager.pageOf(starts, lay.getLineForOffset((plateAt[j] - 1).coerceIn(0, body.length)))
+        }
+        spreads = Pager.withPlates(Pager.spreads(starts.size, anchorPage, per), after, per)
+        reachedAt = Pager.reached(spreads)
+        spread = held?.let { Pager.spreadWith(spreads, it) }?.takeIf { it >= 0 } ?: Pager.spreadOf(spreads, anchorPage)
         offset = lay.getLineStart(starts[anchorPage])
         settleNow()
+        plateSets.clear()
+        warmPlates()
         // The book shuts when it opens on the cover screen, or when the phone folds shut under it;
         // unfolded (or the cover turned sideways) it lies open. Folded or open is read from the
         // whole screen, never from Dorso's window: a narrow window in split screen or a pop-up
@@ -498,7 +521,7 @@ class ReaderView(c: Context) : View(c) {
     private fun drawEdges(c: Canvas) {
         if (mode != Mode.SIDE || starts.isEmpty()) return
         val sp = spreads.getOrNull(spread) ?: return
-        val shown = max(sp[0], sp[1]) + 1
+        val shown = reachedAt.getOrElse(spread) { 1 }
         val total = starts.size.coerceAtLeast(1)
         val most = 7f * dp
         fun stack(x0: Float, dir: Float, pages: Int) {
@@ -512,7 +535,7 @@ class ReaderView(c: Context) : View(c) {
                 c.drawLine(x, 0f, x, height.toFloat(), line)
             }
         }
-        stack(0f, 1f, shown - (if (sp[0] >= 0) 2 else 1).coerceAtLeast(0))
+        stack(0f, 1f, shown - (if (sp[0] != Pager.BLANK) 2 else 1).coerceAtLeast(0))
         stack(width.toFloat(), -1f, total - shown)
     }
 
@@ -540,8 +563,8 @@ class ReaderView(c: Context) : View(c) {
         if (mode == Mode.STACK) c.translate(dx, 0f) else c.translate(dx, 0f)
         for (side in 0..1) {
             val page = sp[side]
-            if (page < 0 || (mode == Mode.SINGLE && side == 1)) continue
-            drawPage(c, page, textRects[side], side)
+            if (page == Pager.BLANK || (mode == Mode.SINGLE && side == 1)) continue
+            drawSlot(c, page, side)
         }
         c.restore()
     }
@@ -574,6 +597,306 @@ class ReaderView(c: Context) : View(c) {
         chrome.letterSpacing = .04f
         chrome.textSize = 11.5f * dp * resources.configuration.fontScale
         c.drawText("${page + 1}", r.centerX(), r.bottom + 26f * dp, chrome)
+    }
+
+    // ---- Tavole: plates on leaves of their own (12 Dec 2026)
+    //
+    // An article's pictures come back as plates, each printed alone on a leaf of heavier, smoother
+    // stock, unnumbered as plates in a book are, under a tissue guard you turn first. The text is set
+    // exactly as it would be without them: a plate only follows the page where its picture stood.
+    // The tissue is glassine: the plate reads softly through it while it lies on the plate; turned,
+    // it lies on the facing page carrying the plate's faint offset, mirrored, as real tissues do.
+
+    /** Where each plate stood in the text, and whether it came before any text (the frontispiece). */
+    private var plateAt = IntArray(0)
+    private var plateFront = BooleanArray(0)
+    private var plateFiles: List<File> = emptyList()
+    private var plateCaps: List<String> = emptyList()
+    private var plateAspect = FloatArray(0)
+    private var usablePlates: Set<String> = emptySet()
+    /** For each spread, the text pages reached by it. */
+    private var reachedAt = IntArray(1) { 1 }
+    /** The plate face on screen, if a plate's leaves are open (kept through a fold or a turn of the phone). */
+    private var held: Int? = null
+    /** The leaf turning now is a tissue. */
+    private var leafTissue = false
+
+    private val plateCache = object : LinkedHashMap<Int, Bitmap>(8, .75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<Int, Bitmap>?) = size > 5
+    }
+    private val platePending = HashSet<Int>()
+    private val plateWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val plateSets = HashMap<Long, PlateSet>()
+
+    private fun loadPlates(a: Article) {
+        val ok = a.blocks.filter { it.kind == Block.PLATE && it.img.isNotEmpty() && Plates.file(context, a.id, it.img).exists() }
+        usablePlates = ok.map { it.img }.toSet()
+        plateFiles = ok.map { Plates.file(context, a.id, it.img) }
+        plateCaps = ok.map { it.text }
+        plateAspect = FloatArray(ok.size) { j ->
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(plateFiles[j].path, o)
+            if (o.outWidth > 0 && o.outHeight > 0) o.outWidth.toFloat() / o.outHeight else 1.5f
+        }
+        synchronized(plateCache) { plateCache.clear() }
+        platePending.clear()
+    }
+
+    /** A side of the spread, as it lies on the screen: text page, blank (null) or a plate's face. */
+    private fun slotAt(s: Int, side: Int): Int? = spreads.getOrNull(s)?.get(side)?.takeIf { it != Pager.BLANK }
+
+    private fun drawSlot(c: Canvas, code: Int, side: Int) {
+        if (code >= 0) { drawPage(c, code, textRects[side], side); return }
+        val j = Pager.plateOf(code)
+        if (j !in plateFiles.indices) return
+        when (Pager.faceOf(code)) {
+            Pager.PLATE -> drawPlate(c, j, side)
+            Pager.TISSUE -> { drawPlate(c, j, side); drawTissue(c, j, side, back = false, flat = true) }
+            Pager.LYING -> drawTissue(c, j, side, back = true, flat = true)
+        }
+    }
+
+    private fun turnSound(quick: Boolean) { if (leafTissue) paper?.tissue() else paper?.turn(quick) }
+
+    /** The page itself on [side], edge to edge (the leaf a plate is printed on). */
+    private fun pageArea(side: Int): RectF = when (mode) {
+        Mode.SIDE -> if (side == 0) RectF(0f, 0f, split - gutterW / 2, height.toFloat()) else RectF(split + gutterW / 2, 0f, width.toFloat(), height.toFloat())
+        Mode.STACK -> if (side == 0) RectF(0f, 0f, width.toFloat(), split - gutterW / 2) else RectF(0f, split + gutterW / 2, width.toFloat(), height.toFloat())
+        Mode.SINGLE -> RectF(0f, 0f, width.toFloat(), height.toFloat())
+    }
+
+    /** A plate laid out on its page: the picture, the platemark round it, and the words beneath. */
+    private class PlateSet(val img: RectF, val mark: RectF, val labelY: Float, val cap: StaticLayout?, val capY: Float, val credit: String, val creditY: Float)
+
+    private val capPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val creditPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+
+    private fun plateSet(j: Int, side: Int): PlateSet {
+        val area = pageArea(side)
+        val key = (j.toLong() shl 40) or (side.toLong() shl 36) or (area.width().toLong() shl 18) or area.height().toLong()
+        plateSets[key]?.let { return it }
+        val body = paint.textSize
+        val outer = max(26f * dp, area.width() * .08f)
+        val inner = 30f * dp
+        val single = mode != Mode.SIDE
+        val l = area.left + if (single || side == 0) outer else inner
+        val r = area.right - if (single || side == 1) outer else inner
+        val top = textRects[0].top; val bottom = textRects[0].bottom
+        val pad = 9f * dp
+        // The words beneath: the caption, its credit split off and set apart as an engraver's imprint
+        val raw = plateCaps.getOrElse(j) { "" }
+        val m = Regex("""\s*\(([^()]{2,80})\)\s*$""").find(raw)
+        val credit = (m?.groupValues?.get(1) ?: "").uppercase()
+        val capText = (if (m != null) raw.substring(0, m.range.first) else raw).trim()
+        capPaint.apply { typeface = Kit.sans(context, 400); textSize = body * .8f; textSkewX = -.18f; color = Stock.MUTED }
+        creditPaint.apply { typeface = Kit.sans(context, 500); textSize = 8.5f * dp * resources.configuration.fontScale; letterSpacing = .2f; color = Stock.MUTED }
+        labelPaint.apply { typeface = Kit.sans(context, 500); textSize = 10.5f * dp * resources.configuration.fontScale; letterSpacing = .26f; color = Stock.ACCENT }
+        val capW = min(r - l, body * .8f * 34f).toInt().coerceAtLeast(40)
+        val cap = capText.takeIf { it.isNotEmpty() }?.let {
+            StaticLayout.Builder.obtain(it, 0, it.length, capPaint, capW)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER).setLineSpacing(0f, 1.3f).setIncludePad(false)
+                .setMaxLines(6).setEllipsize(TextUtils.TruncateAt.END).setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NORMAL).build()
+        }
+        val labelH = labelPaint.textSize * 1.2f
+        val below = pad + 18f * dp + labelH + (cap?.let { 9f * dp + it.height } ?: 0f) + (if (credit.isNotEmpty()) 10f * dp + creditPaint.textSize else 0f)
+        val maxW = (r - l) - 2 * pad
+        val maxH = (bottom - top) - pad - below
+        val a = plateAspect.getOrElse(j) { 1.5f }
+        var iw = min(maxW, maxH * a); var ih = iw / a
+        if (ih < 40f * dp) { ih = 40f * dp; iw = ih * a }
+        val group = pad + ih + below
+        // Hung a little above the middle, as a printer hangs a plate (the optical centre)
+        val gTop = top + ((bottom - top) - group).coerceAtLeast(0f) * .42f
+        val img = RectF((l + r) / 2 - iw / 2, gTop + pad, (l + r) / 2 + iw / 2, gTop + pad + ih)
+        val mark = RectF(img).apply { inset(-pad, -pad) }
+        val labelY = mark.bottom + 18f * dp + labelPaint.textSize * .8f
+        val capY = labelY + labelPaint.textSize * .4f + 9f * dp
+        val creditY = capY + (cap?.height ?: 0) + 10f * dp + creditPaint.textSize * .8f
+        return PlateSet(img, mark, labelY, cap, capY, credit, creditY).also { plateSets[key] = it }
+    }
+
+    private fun roman(n: Int): String {
+        val v = intArrayOf(1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1)
+        val s = arrayOf("M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I")
+        var k = n; val sb = StringBuilder()
+        for (i in v.indices) while (k >= v[i]) { sb.append(s[i]); k -= v[i] }
+        return sb.toString()
+    }
+
+    private val platePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val markPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /**
+     * A plate, printed alone on its leaf: heavier, smoother stock than the text pages (the grain
+     * calmed), the picture pressed into the paper inside a platemark, as an intaglio plate leaves
+     * its bevelled edge; beneath it "PLATE III" in champagne capitals, the caption slanted, and the
+     * credit set apart. Plates carry no running head and no folio.
+     */
+    private fun drawPlate(c: Canvas, j: Int, side: Int) {
+        val area = pageArea(side)
+        val ps = plateSet(j, side)
+        // Coated stock: smoother and a touch brighter than the text paper
+        markPaint.style = Paint.Style.FILL; markPaint.shader = null
+        markPaint.color = if (Kit.dark) withAlpha(Stock.INK and 0xFFFFFF, .025f) else withAlpha(0xFFFFFF, .22f)
+        c.drawRect(area, markPaint)
+        val rad = 2.2f * dp
+        // The platemark: the paper pressed down where the plate met it, a little smoother still
+        markPaint.color = if (Kit.dark) ColorUtils.blendARGB(Stock.GROUND, Stock.INK, .045f) else ColorUtils.blendARGB(Stock.GROUND, 0xFFFFFFFF.toInt(), .42f)
+        c.drawRoundRect(ps.mark, rad, rad, markPaint)
+        // Its walls: light from the top left, so the upper and left walls of the recess are in shade,
+        // the lower and right ones lit; outside it, the lip catches the light the other way
+        markPaint.style = Paint.Style.STROKE; markPaint.strokeWidth = max(1f, .9f * dp)
+        val shade = withAlpha(0x000000, if (Kit.dark) .42f else .13f)
+        val lit = if (Kit.dark) withAlpha(0xF3ECDD, .10f) else withAlpha(0xFFFFFF, .85f)
+        val m = RectF(ps.mark).apply { inset(.5f * dp, .5f * dp) }
+        val o = RectF(ps.mark).apply { inset(-.9f * dp, -.9f * dp) }
+        fun walls(rr: RectF, tl: Int, br: Int) {
+            markPaint.color = tl
+            c.drawLine(rr.left + rad, rr.top, rr.right - rad, rr.top, markPaint); c.drawLine(rr.left, rr.top + rad, rr.left, rr.bottom - rad, markPaint)
+            markPaint.color = br
+            c.drawLine(rr.left + rad, rr.bottom, rr.right - rad, rr.bottom, markPaint); c.drawLine(rr.right, rr.top + rad, rr.right, rr.bottom - rad, markPaint)
+        }
+        walls(m, shade, lit)
+        walls(o, withAlpha(lit and 0xFFFFFF, (lit ushr 24) / 255f * .7f), withAlpha(0x000000, if (Kit.dark) .25f else .06f))
+        markPaint.style = Paint.Style.FILL
+        // The picture (until it is decoded, the plate stands empty: the pressed recess alone)
+        plateBitmap(j)?.let { b ->
+            platePaint.colorFilter = if (Kit.dark) android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setScale(.84f, .82f, .78f, 1f) }) else null
+            c.drawBitmap(b, null, ps.img, platePaint)
+        }
+        // The words beneath
+        labelPaint.color = Stock.ACCENT; labelPaint.textAlign = Paint.Align.CENTER
+        c.drawText("PLATE ${roman(j + 1)}", ps.img.centerX(), ps.labelY, labelPaint)
+        ps.cap?.let { cap ->
+            capPaint.color = Stock.MUTED
+            c.save(); c.translate(ps.img.centerX() - cap.width / 2f, ps.capY); cap.draw(c); c.restore()
+        }
+        if (ps.credit.isNotEmpty()) {
+            creditPaint.color = withAlpha(Stock.MUTED and 0xFFFFFF, .8f); creditPaint.textAlign = Paint.Align.CENTER
+            val fitted = TextUtils.ellipsize(ps.credit, creditPaint, ps.mark.width(), TextUtils.TruncateAt.END).toString()
+            c.drawText(fitted, ps.img.centerX(), ps.creditY, creditPaint)
+        }
+    }
+
+    private var fibres: Paint? = null
+    private var fibresFor = 0
+
+    /** The tissue's fibres: a tile of fine, pale, curling strands and soft clouding, as glassine has held to the light. */
+    private fun fibres(): Paint {
+        val key = (if (Kit.dark) 1 else 0) + (dp * 100).toInt() * 2
+        fibres?.takeIf { fibresFor == key }?.let { return it }
+        val n = 220
+        val b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(b)
+        val rnd = java.util.Random(1213)
+        val fp = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+        val path = android.graphics.Path()
+        val tone = if (Kit.dark) 0xF3ECDD else 0xFFFFFF
+        // Clouding first: the uneven formation of thin paper
+        repeat(26) {
+            val x = rnd.nextFloat() * n; val y = rnd.nextFloat() * n; val rr = 14f + rnd.nextFloat() * 40f
+            val g = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = android.graphics.RadialGradient(x, y, rr, withAlpha(tone, .05f + rnd.nextFloat() * .05f), 0, Shader.TileMode.CLAMP) }
+            for (dx in -1..1) for (dy in -1..1) { cv.save(); cv.translate(dx * n.toFloat(), dy * n.toFloat()); cv.drawCircle(x, y, rr, g); cv.restore() }
+        }
+        repeat(260) {
+            val x = rnd.nextFloat() * n; val y = rnd.nextFloat() * n
+            val len = 5f + rnd.nextFloat() * 22f; val ang = rnd.nextFloat() * 6.283f
+            val bend = (rnd.nextFloat() - .5f) * len * .8f
+            path.reset(); path.moveTo(x, y)
+            val ex = x + len * kotlin.math.cos(ang); val ey = y + len * kotlin.math.sin(ang)
+            path.quadTo((x + ex) / 2 - bend * kotlin.math.sin(ang), (y + ey) / 2 + bend * kotlin.math.cos(ang), ex, ey)
+            fp.strokeWidth = .5f + rnd.nextFloat() * .8f
+            fp.color = if (rnd.nextFloat() < .78f) withAlpha(tone, .10f + rnd.nextFloat() * .16f) else withAlpha(0x000000, if (Kit.dark) .10f else .03f)
+            for (dx in -1..1) for (dy in -1..1) { cv.save(); cv.translate(dx * n.toFloat(), dy * n.toFloat()); cv.drawPath(path, fp); cv.restore() }
+        }
+        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            shader = android.graphics.BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
+                setLocalMatrix(Matrix().apply { setScale(dp / 2.2f, dp / 2.2f) })
+            }
+        }
+        fibres = p; fibresFor = key
+        return p
+    }
+
+    private val tissuePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /**
+     * The tissue over plate [j], lying on [side]: glassine, a little short of the fore-edge as a guard
+     * is trimmed (that sliver of plate paper is where you take it). Lying on the plate it lets the
+     * picture read softly through. [back]: turned, lying on the facing page, its underside up, carrying
+     * the plate's offset, faint and mirrored across the spine. [flat]: lying still, so its fore-edge
+     * casts a hairline shadow on the paper beneath.
+     */
+    private fun drawTissue(c: Canvas, j: Int, side: Int, back: Boolean, flat: Boolean = false) {
+        val area = pageArea(side)
+        val short = 7f * dp
+        val t = RectF(area)
+        val foreLeft = mode == Mode.SIDE && side == 0
+        if (foreLeft) t.left += short else t.right -= short
+        // The offset on its underside: the plate, mirrored across the spine, as ink left on the tissue
+        if (back && mode == Mode.SIDE) plateBitmap(j)?.let { b ->
+            val ps = plateSet(j, 1)
+            c.save()
+            c.clipRect(t)
+            c.scale(-1f, 1f, split, 0f)
+            platePaint.colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0f) })
+            platePaint.alpha = if (Kit.dark) 16 else 20
+            c.drawBitmap(b, null, ps.img, platePaint)
+            platePaint.alpha = 255
+            c.restore()
+        }
+        // The sheet: pale, mostly clear
+        val base = if (Kit.dark) ColorUtils.blendARGB(Stock.GROUND, Stock.INK, .17f) else ColorUtils.blendARGB(Stock.GROUND, 0xFFFFFFFF.toInt(), .5f)
+        tissuePaint.shader = null
+        tissuePaint.color = withAlpha(base and 0xFFFFFF, if (Kit.dark) .80f else .76f)
+        c.drawRect(t, tissuePaint)
+        c.drawRect(t, fibres())
+        // Glassine's sheen: a broad, soft band of light across it
+        tissuePaint.shader = LinearGradient(t.left, t.top, t.right, t.bottom,
+            intArrayOf(0, withAlpha(0xFFFFFF, if (Kit.dark) .045f else .16f), 0, withAlpha(0xFFFFFF, if (Kit.dark) .025f else .07f), 0),
+            floatArrayOf(.12f, .34f, .52f, .7f, .86f), Shader.TileMode.CLAMP)
+        c.drawRect(t, tissuePaint)
+        tissuePaint.shader = null
+        // Its fore-edge, and the hairline of shadow it lays on the paper beneath
+        val fx = if (foreLeft) t.left else t.right
+        val dir = if (foreLeft) -1f else 1f
+        if (flat) {
+            tissuePaint.shader = LinearGradient(fx, 0f, fx + dir * 3.5f * dp, 0f, withAlpha(0x000000, if (Kit.dark) .30f else .07f), 0, Shader.TileMode.CLAMP)
+            c.drawRect(min(fx, fx + dir * 3.5f * dp), t.top, max(fx, fx + dir * 3.5f * dp), t.bottom, tissuePaint)
+            tissuePaint.shader = null
+        }
+        line.strokeWidth = .8f * dp
+        line.color = if (Kit.dark) withAlpha(0xF3ECDD, .16f) else withAlpha(0x000000, .08f)
+        c.drawLine(fx, t.top, fx, t.bottom, line)
+    }
+
+    /** Plate [j]'s picture if decoded; otherwise asks for it and returns null (the leaf shows an empty plate meanwhile). */
+    private fun plateBitmap(j: Int): Bitmap? {
+        synchronized(plateCache) { plateCache[j]?.let { return it } }
+        warm(j)
+        return null
+    }
+
+    private fun warm(j: Int) {
+        if (j !in plateFiles.indices) return
+        synchronized(plateCache) { if (plateCache.containsKey(j)) return }
+        if (!platePending.add(j)) return
+        val f = plateFiles[j]
+        // Decoded at about the page's size, no larger: sharp on the main screen, light on memory
+        val w = (if (mode == Mode.SIDE) width / 2 else width).coerceAtLeast(400); val h = height.coerceAtLeast(400)
+        plateWorker.execute {
+            val b = runCatching { Plates.decode(f, w, h) }.getOrNull()
+            post {
+                platePending.remove(j)
+                if (b != null && plateFiles.getOrNull(j) == f) { synchronized(plateCache) { plateCache[j] = b }; invalidate() }
+            }
+        }
+    }
+
+    /** The plates on the spreads either side of this one, decoded before they're turned to. */
+    private fun warmPlates() {
+        for (s in (spread - 2)..(spread + 3)) spreads.getOrNull(s)?.forEach { if (Pager.isPlate(it)) warm(Pager.plateOf(it)) }
     }
 
     // ---- Dog-ears
@@ -689,14 +1012,14 @@ class ReaderView(c: Context) : View(c) {
     fun goTo(off: Int) {
         settleNow()
         offset = off
+        held = null
         relayout()
         moved()
     }
 
     private fun drawProgress(c: Canvas) {
-        val sp = spreads.getOrNull(spread) ?: return
-        val shown = max(sp[0], sp[1]) + 1
-        val p = shown.toFloat() / starts.size.coerceAtLeast(1)
+        if (spreads.getOrNull(spread) == null) return
+        val p = reachedAt.getOrElse(spread) { 1 }.toFloat() / starts.size.coerceAtLeast(1)
         line.color = withAlpha(Stock.ACCENT and 0xFFFFFF, .55f * chromeAlpha + .15f)
         line.strokeWidth = max(1f, dp)
         val y = height - line.strokeWidth
@@ -720,7 +1043,7 @@ class ReaderView(c: Context) : View(c) {
             beginSlip(target)
             spread = target
             moved()
-            paper?.turn(quick)
+            turnSound(quick)
             slide(width.toFloat(), ms, landed = true)
             return true
         }
@@ -728,7 +1051,7 @@ class ReaderView(c: Context) : View(c) {
         leaf.take(leaf.len, leaf.breadth * .8f)
         spread = target
         moved()
-        paper?.turn(quick)
+        turnSound(quick)
         sweep(-leaf.grabU, leaf.grabV, arc = leaf.breadth * .09f, ms = ms, landed = true)
         return true
     }
@@ -748,8 +1071,16 @@ class ReaderView(c: Context) : View(c) {
     private fun moved() {
         val sp = spreads[spread]
         val left = if (sp[0] >= 0) sp[0] else sp[1]
-        layout?.let { offset = it.getLineStart(starts[left]) }
-        onMoved?.invoke(offset, (max(sp[0], sp[1]) + 1).toFloat() / starts.size)
+        if (left >= 0) {
+            layout?.let { offset = it.getLineStart(starts[left]) }
+            held = null
+        } else {
+            // On a plate's leaves the place in the text stays where it was; the plate is remembered
+            // so a fold or a turn of the phone keeps it open
+            held = if (Pager.isPlate(sp[1])) sp[1] else sp[0]
+        }
+        onMoved?.invoke(offset, reachedAt.getOrElse(spread) { 1 }.toFloat() / starts.size)
+        warmPlates()
         record()
     }
 
@@ -786,15 +1117,32 @@ class ReaderView(c: Context) : View(c) {
         }
         val single = mode == Mode.SINGLE
         val r = bmp(rectoBmp).also { rectoBmp = it }
+        // Tavole: the tissue is a leaf too, but thin and translucent: the plate shows through it as it goes
+        val sd0 = if (single) 0 else 1
+        val face = slotAt(a, sd0)
+        leafTissue = face != null && Pager.isPlate(face) && Pager.faceOf(face) == Pager.TISSUE
+        if (leafTissue) {
+            val j = Pager.plateOf(face!!)
+            r.eraseColor(0)
+            Canvas(r).apply { concat(frame(1f)); drawTissue(this, j, sd0, back = false) }
+            val vs = bmp(versoBmp).also { versoBmp = it }
+            vs.eraseColor(0)
+            if (single) Canvas(vs).drawBitmap(r, 0f, 0f, null)
+            else Canvas(vs).apply { concat(frame(-1f)); drawTissue(this, j, 0, back = true) }
+            leaf.front = if (side > 0) r else vs
+            leaf.back = if (side > 0) vs else r
+            leaf.shaders()
+            return
+        }
         Canvas(r).apply {
             drawColor(paperColour); drawPaint(grain()); concat(frame(1f))
             val sd = if (single) 0 else 1
-            pageAt(a, sd)?.let { drawPage(this, it, textRects[sd], sd) }
+            slotAt(a, sd)?.let { drawSlot(this, it, sd) }
         }
         val vs = bmp(versoBmp).also { versoBmp = it }
         Canvas(vs).apply {
             drawColor(paperColour); drawPaint(grain())
-            if (!single) { save(); concat(frame(-1f)); pageAt(a + 1, 0)?.let { drawPage(this, it, textRects[0], 0) }; restore() }
+            if (!single) { save(); concat(frame(-1f)); slotAt(a + 1, 0)?.let { drawSlot(this, it, 0) }; restore() }
             // On one page the sheet's back is all you see as it goes: let its print show through
             // more, as thin paper does held to the light, so the page never turns blank
             drawBitmap(r, 0f, 0f, Paint().apply { alpha = if (single) (if (Kit.dark) 60 else 72) else if (Kit.dark) 8 else 11 })
@@ -813,7 +1161,12 @@ class ReaderView(c: Context) : View(c) {
         slipA = a; slipX = 0f
         val w = width.coerceAtLeast(1); val h = height.coerceAtLeast(1)
         val b = slipBmp?.takeIf { it.width == w && it.height == h } ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        Canvas(b).apply { drawColor(Stock.GROUND); drawPaint(grain()); pageAt(a, 0)?.let { drawPage(this, it, textRects[0], 0) } }
+        val face = slotAt(a, 0)
+        leafTissue = face != null && Pager.isPlate(face) && Pager.faceOf(face) == Pager.TISSUE
+        if (leafTissue) {
+            // The tissue swung back over the plate: only the tissue moves
+            b.eraseColor(0); drawTissue(Canvas(b), Pager.plateOf(face!!), 0, back = false)
+        } else Canvas(b).apply { drawColor(Stock.GROUND); drawPaint(grain()); face?.let { drawSlot(this, it, 0) } }
         slipBmp = b
         swing.set(b, holdV)
     }
@@ -824,7 +1177,7 @@ class ReaderView(c: Context) : View(c) {
      */
     private fun drawSlip(c: Canvas) {
         val w = width.toFloat()
-        pageAt(slipA + 1, 0)?.let { drawPage(c, it, textRects[0], 0) }
+        slotAt(slipA + 1, 0)?.let { drawSlot(c, it, 0) }
         val p = swing.progressFor(slipX.coerceIn(0f, w))
         if (p <= 0f) return
         swing.gloss = if (Kit.dark) .30f else .16f
@@ -876,17 +1229,19 @@ class ReaderView(c: Context) : View(c) {
         // Beneath: this spread's left page, and the next one's right page (on one page, the page
         // beneath; under the jacket, the page you were on)
         if (fromJacket) drawJacket(c, jacketTo)
-        else if (mode == Mode.SINGLE) pageAt(a + 1, 0)?.let { drawPage(c, it, textRects[0], 0) }
+        else if (mode == Mode.SINGLE) slotAt(a + 1, 0)?.let { drawSlot(c, it, 0) }
         else {
-            pageAt(a, 0)?.let { drawPage(c, it, textRects[0], 0) }
-            pageAt(a + 1, 1)?.let { drawPage(c, it, textRects[1], 1) }
+            slotAt(a, 0)?.let { drawSlot(c, it, 0) }
+            slotAt(a + 1, 1)?.let { drawSlot(c, it, 1) }
         }
         leaf.shape(toScreen)
-        leaf.gloss = if (Kit.dark) .30f else .22f
-        leaf.drawShadow(c, toScreen, if (Kit.dark) .55f else .2f, width, height)
+        // A tissue is glassine: it catches more light and casts far less shadow than a page
+        val t = leafTissue && !fromJacket
+        leaf.gloss = if (t) (if (Kit.dark) .42f else .38f) else if (Kit.dark) .30f else .22f
+        leaf.drawShadow(c, toScreen, (if (Kit.dark) .55f else .2f) * (if (t) .3f else 1f), width, height)
         leaf.draw(c)
         // The sheet's edge: lit at night, a hair darker by day, so it reads as paper over paper
-        leaf.drawEdge(c, if (Kit.dark) withAlpha(0xF3ECDD, .28f) else withAlpha(0x000000, .10f), .9f * dp)
+        leaf.drawEdge(c, if (Kit.dark) withAlpha(0xF3ECDD, if (t) .16f else .28f) else withAlpha(0x000000, if (t) .06f else .10f), .9f * dp)
     }
 
     /** Carries the hand to (u, v) in the leaf's frame, the corner rising by [arc] on the way. */
@@ -1562,7 +1917,7 @@ class ReaderView(c: Context) : View(c) {
             val fast = 380f * dp
             val w = width.toFloat()
             val come = when { vx > fast -> true; vx < -fast -> false; else -> slipX > w * .25f }
-            if (come) { val quick = concentrato(); spread = slipA; moved(); paper?.turn(quick) }
+            if (come) { val quick = concentrato(); spread = slipA; moved(); turnSound(quick) }
             val rest = if (come) 1f - slipX / w else slipX / w
             slide(if (come) w else 0f, (180 + 380 * rest).toLong(), landed = come)
             return
@@ -1591,7 +1946,7 @@ class ReaderView(c: Context) : View(c) {
         val a = leafA
         val now = if (over == (sigma > 0)) a + 1 else a
         val changed = now != spread
-        if (changed) { val quick = concentrato(); spread = now; moved(); paper?.turn(quick) }
+        if (changed) { val quick = concentrato(); spread = now; moved(); turnSound(quick) }
         fall(over, v, landed = changed)
     }
 
@@ -1767,6 +2122,8 @@ class ReaderView(c: Context) : View(c) {
             .put("closed", closed)
             .put("cover", style())
             .put("marks", article?.marks?.size ?: 0)
+            .put("plates", plateFiles.size)
+            .put("onPlate", held?.let { "${Pager.plateOf(it) + 1}:${listOf("tissue", "plate", "turned")[Pager.faceOf(it)]}" } ?: JSONObject.NULL)
             .put("view", JSONArray(listOf(width, height)))
             .put("pages", starts.size)
             .put("spread", JSONArray(listOf(sp[0], sp[1])))

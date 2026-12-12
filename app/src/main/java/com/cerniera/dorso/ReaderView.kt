@@ -747,7 +747,7 @@ class ReaderView(c: Context) : View(c) {
         // Its walls: light from the top left, so the upper and left walls of the recess are in shade,
         // the lower and right ones lit; outside it, the lip catches the light the other way
         markPaint.style = Paint.Style.STROKE; markPaint.strokeWidth = max(1f, .9f * dp)
-        val shade = withAlpha(0x000000, if (Kit.dark) .42f else .13f)
+        val shade = withAlpha(0x000000, if (Kit.dark) .45f else .2f)
         val lit = if (Kit.dark) withAlpha(0xF3ECDD, .10f) else withAlpha(0xFFFFFF, .85f)
         val m = RectF(ps.mark).apply { inset(.5f * dp, .5f * dp) }
         val o = RectF(ps.mark).apply { inset(-.9f * dp, -.9f * dp) }
@@ -762,7 +762,7 @@ class ReaderView(c: Context) : View(c) {
         markPaint.style = Paint.Style.FILL
         // The picture (until it is decoded, the plate stands empty: the pressed recess alone)
         plateBitmap(j)?.let { b ->
-            platePaint.colorFilter = if (Kit.dark) android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setScale(.84f, .82f, .78f, 1f) }) else null
+            platePaint.colorFilter = if (Kit.dark) android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setScale(.76f, .74f, .70f, 1f) }) else null
             c.drawBitmap(b, null, ps.img, platePaint)
         }
         // The words beneath
@@ -786,7 +786,7 @@ class ReaderView(c: Context) : View(c) {
     private fun fibres(): Paint {
         val key = (if (Kit.dark) 1 else 0) + (dp * 100).toInt() * 2
         fibres?.takeIf { fibresFor == key }?.let { return it }
-        val n = 220
+        val n = 380
         val b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
         val cv = Canvas(b)
         val rnd = java.util.Random(1213)
@@ -794,12 +794,13 @@ class ReaderView(c: Context) : View(c) {
         val path = android.graphics.Path()
         val tone = if (Kit.dark) 0xF3ECDD else 0xFFFFFF
         // Clouding first: the uneven formation of thin paper
-        repeat(26) {
-            val x = rnd.nextFloat() * n; val y = rnd.nextFloat() * n; val rr = 14f + rnd.nextFloat() * 40f
-            val g = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = android.graphics.RadialGradient(x, y, rr, withAlpha(tone, .05f + rnd.nextFloat() * .05f), 0, Shader.TileMode.CLAMP) }
+        val k = if (Kit.dark) .45f else 1f
+        repeat(18) {
+            val x = rnd.nextFloat() * n; val y = rnd.nextFloat() * n; val rr = 30f + rnd.nextFloat() * 70f
+            val g = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = android.graphics.RadialGradient(x, y, rr, withAlpha(tone, k * (.012f + rnd.nextFloat() * .02f)), 0, Shader.TileMode.CLAMP) }
             for (dx in -1..1) for (dy in -1..1) { cv.save(); cv.translate(dx * n.toFloat(), dy * n.toFloat()); cv.drawCircle(x, y, rr, g); cv.restore() }
         }
-        repeat(260) {
+        repeat(420) {
             val x = rnd.nextFloat() * n; val y = rnd.nextFloat() * n
             val len = 5f + rnd.nextFloat() * 22f; val ang = rnd.nextFloat() * 6.283f
             val bend = (rnd.nextFloat() - .5f) * len * .8f
@@ -807,7 +808,7 @@ class ReaderView(c: Context) : View(c) {
             val ex = x + len * kotlin.math.cos(ang); val ey = y + len * kotlin.math.sin(ang)
             path.quadTo((x + ex) / 2 - bend * kotlin.math.sin(ang), (y + ey) / 2 + bend * kotlin.math.cos(ang), ex, ey)
             fp.strokeWidth = .5f + rnd.nextFloat() * .8f
-            fp.color = if (rnd.nextFloat() < .78f) withAlpha(tone, .10f + rnd.nextFloat() * .16f) else withAlpha(0x000000, if (Kit.dark) .10f else .03f)
+            fp.color = if (rnd.nextFloat() < .8f) withAlpha(tone, k * (.05f + rnd.nextFloat() * .09f)) else withAlpha(0x000000, if (Kit.dark) .06f else .02f)
             for (dx in -1..1) for (dy in -1..1) { cv.save(); cv.translate(dx * n.toFloat(), dy * n.toFloat()); cv.drawPath(path, fp); cv.restore() }
         }
         val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
@@ -849,7 +850,7 @@ class ReaderView(c: Context) : View(c) {
         // The sheet: pale, mostly clear
         val base = if (Kit.dark) ColorUtils.blendARGB(Stock.GROUND, Stock.INK, .17f) else ColorUtils.blendARGB(Stock.GROUND, 0xFFFFFFFF.toInt(), .5f)
         tissuePaint.shader = null
-        tissuePaint.color = withAlpha(base and 0xFFFFFF, if (Kit.dark) .80f else .76f)
+        tissuePaint.color = withAlpha(base and 0xFFFFFF, if (Kit.dark) .66f else .60f)
         c.drawRect(t, tissuePaint)
         c.drawRect(t, fibres())
         // Glassine's sheen: a broad, soft band of light across it

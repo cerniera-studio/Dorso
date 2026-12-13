@@ -1815,6 +1815,17 @@ class ReaderView(c: Context) : View(c) {
     }
     private fun acrossOf(e: MotionEvent) = if (across) e.y else e.x
 
+    /**
+     * Only the page under the hand turns, as in a book: on an open spread the right page (the lower,
+     * stacked) goes forward and the left (upper) goes back. Pushing a page outwards, away from the
+     * spine, turns nothing. One page, or the closed book, has no wrong side.
+     */
+    private fun underHand(dir: Int, x: Float, y: Float): Boolean {
+        if (closed || mode == Mode.SINGLE) return true
+        val onAfter = (if (across) x else y) > split
+        return if (dir > 0) onAfter else !onAfter
+    }
+
     private fun startDrag(e: MotionEvent, dir: Int): Boolean {
         if (closed) {
             if (width > height) { changeCover(dir); return false }
@@ -1826,6 +1837,7 @@ class ReaderView(c: Context) : View(c) {
             follow(e)
             return true
         }
+        if (!underHand(dir, downX, downY)) return false
         val target = spread + dir
         if (target < 0 || target >= spreads.size) return false
         if (hasSelection) clearSelection()
@@ -2019,7 +2031,11 @@ class ReaderView(c: Context) : View(c) {
         }
         override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
             if (grip > 0) return false
-            if (abs(vx) > abs(vy) && abs(vx) > 500f * dp / 2.75f) { turn(if (vx < 0) 1 else -1); return true }
+            if (abs(vx) > abs(vy) && abs(vx) > 500f * dp / 2.75f) {
+                val dir = if (vx < 0) 1 else -1
+                if (!underHand(dir, e1?.x ?: e2.x, e1?.y ?: e2.y)) return true
+                turn(dir); return true
+            }
             return false
         }
     }).apply { setIsLongpressEnabled(false) }

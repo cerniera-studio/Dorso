@@ -137,6 +137,24 @@ adb exec-out screencap -p > shot-select.png
 sel=$(adb logcat -d -s DorsoSelect:I | grep took | tail -1 | sed 's/.*DorsoSelect: //')
 if [ -n "$sel" ]; then echo "::notice::select: $sel"; else echo "::warning::select: nothing taken"; fi
 adb shell input tap 750 1540; sleep 1      # a tap off the selection lets it go
+# Holding the line (17 Dec 2026): a press held on a word, then drawn along the line with the finger
+# sinking 0.4 of a line, as a real hand does, must keep the selection on its own line. Photographed
+# mid-drag for the loupe: a paper lens in a champagne bezel above the line.
+adb logcat -c
+lh=$(echo "$sel" | sed -n 's/.*line height \([0-9]*\).*/\1/p'); [ -z "$lh" ] && lh=40
+sink=$(( lh * 4 / 10 ))
+adb shell input motionevent DOWN 820 700; sleep 1.1
+for i in 1 2 3 4 5 6; do adb shell input motionevent MOVE $(( 820 + 70 * i )) $(( 700 + sink * i / 6 )); done
+sleep 0.4; adb exec-out screencap -p > shot-select-loupe.png
+adb shell input motionevent UP $(( 820 + 420 )) $(( 700 + sink ))
+sleep 1
+held=$(adb logcat -d -s DorsoSelect:I | grep settled | tail -1 | sed 's/.*DorsoSelect: //')
+a=$(echo "$held" | sed -n 's/^settled lines \([0-9]*\)-\([0-9]*\).*/\1/p'); b=$(echo "$held" | sed -n 's/^settled lines \([0-9]*\)-\([0-9]*\).*/\2/p')
+if [ -z "$held" ]; then echo "::error::hold-the-line: nothing settled"; fail=1
+elif [ "$a" = "$b" ]; then echo "::notice::hold-the-line (sank ${sink}px of ${lh}): $held"
+else echo "::error::hold-the-line: the selection left its line when the finger sank ${sink}px of ${lh} ($held)"; fail=1; fi
+if crashed; then echo "::error::crash drawing the selection on"; fail=1; fi
+adb shell input tap 750 1540; sleep 1
 adb shell input tap 700 60; sleep 1
 adb exec-out screencap -p > shot-trim.png
 adb shell input keyevent KEYCODE_BACK; sleep 2

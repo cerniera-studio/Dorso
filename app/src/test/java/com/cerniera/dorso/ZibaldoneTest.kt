@@ -73,6 +73,11 @@ class ZibaldoneTest {
         assertEquals(listOf("c", "a"), g[1].map { it.id })
     }
 
+    @Test fun `a source names the site and each author once`() {
+        val p = Zibaldone.Passage("a", "r", "u", "T", "Dorso", "Cerniera · Dorso", 0, 1, 1, "x", "x", 0L, 0f)
+        assertEquals(listOf("Dorso", "Cerniera"), Zibaldone.source(p))
+    }
+
     @Test fun `a shared passage carries its source and link`() {
         val p = Zibaldone.gather(read(Note(at("third"), at(" worth"), Note.HIGHLIGHT)), setting, emptyList(), 1L)[0]
         assertEquals("“third holds a line”\n\n— The spine, Example, Ann Writer\nhttps://example.com/a", Zibaldone.shared(p))

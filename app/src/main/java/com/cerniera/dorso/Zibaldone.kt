@@ -148,9 +148,19 @@ object Zibaldone {
             .map { g -> g.sortedBy { it.start } }
             .sortedBy { g -> g.minOf { it.at } }
 
+    /** Where a passage came from: the site, then the byline's names, each once (a byline often repeats the site). */
+    fun source(p: Passage): List<String> {
+        val seen = HashSet<String>(); val out = ArrayList<String>()
+        for (part in listOf(p.site) + p.byline.split("·", "|", " - ")) {
+            val t = part.trim()
+            if (t.isNotEmpty() && seen.add(t.lowercase())) out += t
+        }
+        return out
+    }
+
     /** What sharing a passage sends: its words, then where they came from. */
     fun shared(p: Passage): String {
-        val from = listOf(p.title, p.site.takeIf { it.isNotBlank() && it != "Dorso" }, p.byline.takeIf { it.isNotBlank() }).filterNotNull().joinToString(", ")
+        val from = (listOf(p.title) + source(p).filter { it != "Dorso" }).joinToString(", ")
         val link = p.url.takeIf { it.startsWith("http") }
         return "“" + p.text.replace("\n", "\n\n") + "”\n\n— " + from + (link?.let { "\n$it" } ?: "")
     }
@@ -260,8 +270,7 @@ object Zibaldone {
         for (g in sections) {
             val p = g.first()
             blocks += Block(Block.HEAD, p.title)
-            val source = listOfNotNull(p.site.takeIf { it.isNotBlank() }, p.byline.takeIf { it.isNotBlank() }, if (p.gone) "off the shelf" else null)
-            blocks += Block(Block.SOURCE, source.joinToString("  ·  ").ifEmpty { " " })
+            blocks += Block(Block.SOURCE, (source(p) + listOfNotNull(if (p.gone) "off the shelf" else null)).joinToString("  ·  ").ifEmpty { " " })
             for (q in g) blocks += Block(Block.ENTRY, q.text, marks = q.kinds)
         }
         val reads = sections.size

@@ -356,12 +356,13 @@ class ReaderView(c: Context) : View(c) {
     private class EntryNo(val n: Int)
 
     /**
-     * An entry set in from the margin, its number hung in the margin beside its first line: small
-     * old-style figures in the display face, champagne, as a hand numbers a commonplace book.
+     * An entry set in from the margin, its number hung in the margin beside its first line, set as
+     * the family sets counts: tracked figures in the sans, champagne, on the line's baseline.
      */
     private inner class EntrySpan(val n: Int, body: Float) : LeadingMarginSpan {
         private val np = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Kit.display(context); textSize = body * .92f; textAlign = Paint.Align.RIGHT
+            typeface = Kit.sans(context, 600); textSize = body * .74f; letterSpacing = .08f; textAlign = Paint.Align.RIGHT
+            fontFeatureSettings = "lnum, tnum"
         }
         private val w = (body * 2.1f).toInt()
         override fun getLeadingMargin(first: Boolean) = w
@@ -370,7 +371,7 @@ class ReaderView(c: Context) : View(c) {
             val sp = text as? Spanned ?: return
             if (sp.getSpanStart(this) != start) return       // the number stands by the entry's first line only
             np.color = Stock.ACCENT
-            c.drawText("$n", x + w - np.textSize * .7f, baseline.toFloat(), np)
+            c.drawText("$n", x + w - np.textSize * .9f, baseline.toFloat(), np)
         }
     }
 

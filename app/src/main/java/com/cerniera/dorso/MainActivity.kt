@@ -92,6 +92,7 @@ class MainActivity : Activity() {
 
         setContentView(screen.root)
         seedOnce()
+        runCatching { Zibaldone.gatherOnce(this) }
         intent?.let { handle(it) }
     }
 
@@ -142,6 +143,33 @@ class MainActivity : Activity() {
             }
             Nightstand.refresh(this)
             i.removeExtra("nightstand")
+        }
+        // For the emulator walk (Zibaldone): mark passages on the sample ("start-end:kind,…", kind 0
+        // highlight, 1 underline), as the reader would, and copy them into the book
+        i.getStringExtra("mark")?.let { spec ->
+            i.removeExtra("mark")
+            Store.get(this, "sample")?.let { a ->
+                for (m in spec.split(",")) runCatching {
+                    val (r, k) = m.split(":"); val (st, en) = r.split("-").map { it.trim().toInt() }
+                    a.notes += Note(st, en, k.trim().toInt())
+                }
+                a.notes.sortBy { it.start }
+                Store.put(this, a); Zibaldone.sync(this, a)
+            }
+        }
+        // For the emulator walk: take the sample off the shelf (its passages stay in Zibaldone)
+        if (i.getStringExtra("remove") == "sample") { i.removeExtra("remove"); Store.remove(this, "sample"); fill() }
+        // For the emulator walk: the commonplace book, or one of its passages opened at its line
+        if (i.getStringExtra("open") == "zibaldone") {
+            i.removeExtra("open")
+            val n = i.getIntExtra("passage", 0); i.removeExtra("passage")
+            val p = if (n > 0) Zibaldone.book(this).passages.getOrNull(n - 1) else null
+            val book = Intent(this, ReaderActivity::class.java).putExtra(ReaderActivity.EXTRA_ID, Zibaldone.ID)
+            // A passage: opened from the book, as a tap on it does, so Back returns to the book
+            if (p != null && !p.gone) startActivities(arrayOf(book, Intent(this, ReaderActivity::class.java).putExtra(ReaderActivity.EXTRA_ID, p.read)
+                .putExtra(ReaderActivity.EXTRA_AT, p.start).putExtra(ReaderActivity.EXTRA_END, p.end).putExtra(ReaderActivity.EXTRA_FROM_BOOK, true)))
+            else startActivity(book)
+            return
         }
         // For the emulator walk: a sign-in page, by site
         i.getStringExtra("signin")?.let { SignInActivity.open(this, site = it); i.removeExtra("signin"); return }
@@ -221,8 +249,14 @@ class MainActivity : Activity() {
                 val kept = withPlates
                 if (worse) { say(teaserNote(url, had!!.words)); return@post }
                 Store.put(this, kept)
+                // A read shared again: what Zibaldone kept from it goes back onto its pages
+                val back = runCatching { Zibaldone.welcomeBack(this, kept) }.getOrDefault(0)
                 Nightstand.refresh(this)
-                say(if (r.teaser) teaserNote(url, a.words) else "Saved: ${a.title}.")
+                say(when {
+                    r.teaser -> teaserNote(url, a.words)
+                    back > 0 -> "Saved: ${a.title}. Its $back passage${if (back == 1) "" else "s"} from Zibaldone ${if (back == 1) "is" else "are"} back on its pages."
+                    else -> "Saved: ${a.title}."
+                })
                 fill()
                 if (!r.teaser) ReaderActivity.open(this, kept.id)
             }
@@ -291,11 +325,16 @@ class MainActivity : Activity() {
     private fun fill() {
         shelf.removeAllViews()
         val reads = Store.all(this)
+        val card = Card(this)
+        // Zibaldone (17 Dec 2026): the commonplace book stands first on the shelf, always
+        card.row(Row(this, Zibaldone.TITLE, Zibaldone.summary(this), Zibaldone.Spine(this)) { ReaderActivity.open(this, Zibaldone.ID) }.apply {
+            contentDescription = "Zibaldone, your commonplace book. " + Zibaldone.summary(this@MainActivity)
+        })
         if (reads.isEmpty()) {
-            shelf.addView(text("Nothing here yet.", 14f, Kit.MUTED).apply { setPadding(px(4), px(6), 0, px(6)) })
+            shelf.addView(card)
+            shelf.addView(text("No reads yet.", 14f, Kit.MUTED).apply { setPadding(px(4), px(10), 0, px(6)) })
             return
         }
-        val card = Card(this)
         for (a in reads) {
             val preview = a.url.startsWith("http") && a.words < 350
             val where = when {
@@ -316,7 +355,11 @@ class MainActivity : Activity() {
 
     private fun remove(a: Article) {
         Sheet.show(this, a.title, action = "Remove" to { s: Sheet -> Store.remove(this, a.id); s.dismiss(); fill() }) { s ->
-            s.body.addView(text("Take this read off the shelf? Your place in it goes too.", 14.5f, Kit.MUTED))
+            // Its marked passages stay in Zibaldone (17 Dec 2026)
+            runCatching { Zibaldone.sync(this, a) }
+            val n = Zibaldone.all(this).count { it.read == a.id && !it.gone }
+            s.body.addView(text(if (n == 0) "Take this read off the shelf? Your place in it goes too."
+                else "Take this read off the shelf? Your place in it goes, but its $n marked passage${if (n == 1) " stays" else "s stay"} in Zibaldone.", 14.5f, Kit.MUTED))
         }
     }
 
@@ -328,6 +371,7 @@ class MainActivity : Activity() {
             "One sheet" to "The spread is one sheet folded at the spine: a turn carries both pages together, and the arriving page follows the leaving one a little behind.",
             "Turning fast" to "Turn quickly and the running heads and page numbers fall away, leaving only the text; they return when you stop.",
             "No toolbar" to "No toolbar. Pull the ribbon at the head of the spine, or tap the top of a page, for type size, paper, marks and settings; tap the spine to close the book.",
+            "Zibaldone" to "Every passage you highlight or underline is copied into Zibaldone, the commonplace book first on the shelf, with where it came from. Tap a passage there to open it at its line, share it with its source, or take it out. Taking a read off the shelf keeps its passages; share the link again and they go back onto its pages.",
             "Every shape" to "One page on the upright cover; two short pages on the turned cover; one page each side of the crease when open, the gutter wider than the crease and the camera hole kept clear.",
         )
     }

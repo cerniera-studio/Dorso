@@ -35,7 +35,7 @@ class ZibaldoneTest {
         assertEquals(100L, ps[0].at)
     }
 
-    @Test fun `separate marks are separate passages; a passage spanning paragraphs keeps the break`() {
+    @Test fun `separate marks are separate passages and a passage spanning paragraphs keeps the break`() {
         val ps = Zibaldone.gather(read(
             Note(at("third"), at(" worth"), Note.UNDERLINE),
             Note(at("runs on"), at("The third") + 3, Note.HIGHLIGHT),

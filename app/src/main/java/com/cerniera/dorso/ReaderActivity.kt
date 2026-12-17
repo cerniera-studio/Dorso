@@ -47,6 +47,11 @@ class ReaderActivity : Activity() {
     /** The ribbon marker at the head of the spine: pull it, or tap it, for the trim. */
     private lateinit var ribbon: Ribbon
     private var article: Article? = null
+    /** Zibaldone, when the book open is the commonplace book (17 Dec 2026), and when it was last set. */
+    private var book: Zibaldone.Book? = null
+    private var bookStamp = 0L
+    /** Opened from a passage in Zibaldone: the spine and Back return to the commonplace book. */
+    private var fromBook = false
     private var tracker: WindowInfoTrackerCallbackAdapter? = null
     private val onLayout = androidx.core.util.Consumer<WindowLayoutInfo> { info -> posture(info) }
     private val hideTrim = Runnable { showTrim(false) }
@@ -58,9 +63,14 @@ class ReaderActivity : Activity() {
         window.setDecorFitsSystemWindows(false)
         window.statusBarColor = 0; window.navigationBarColor = 0
         val id = intent.getStringExtra(EXTRA_ID)
-        val a = id?.let { Store.get(this, it) } ?: run { finish(); return }
+        val a = if (id == Zibaldone.ID) Zibaldone.book(this).also { book = it; bookStamp = Zibaldone.stamp(this) }.article
+            else id?.let { Store.get(this, it) } ?: run { finish(); return }
+        fromBook = intent.getBooleanExtra(EXTRA_FROM_BOOK, false)
+        // A passage opened from Zibaldone: the book opens at its line
+        val at = intent.getIntExtra(EXTRA_AT, -1)
+        if (at >= 0 && book == null) a.offset = at
         article = a
-        a.openedAt = System.currentTimeMillis(); Store.put(this, a)
+        a.openedAt = System.currentTimeMillis(); keep(a)
         Nightstand.seatFrom(this, intent)
 
         paper = Paper(this).apply { on = prefs().getBoolean("sound", true) }
@@ -68,16 +78,18 @@ class ReaderActivity : Activity() {
             typeStep = prefs().getInt("type", 2)
             paper = this@ReaderActivity.paper
             tapTurns = prefs().getBoolean("tapTurns", false)
-            onMoved = { off, p -> article?.let { it.offset = off; it.progress = p; Store.put(this@ReaderActivity, it) } }
+            onMoved = { off, p -> article?.let { it.offset = off; it.progress = p; keep(it) } }
             onTopEdge = { showTrim(true) }
-            onSpine = { shelf() }
+            onSpine = { back() }
             onMiddle = { showTrim(trim.visibility != View.VISIBLE) }
-            onMarks = { article?.let { Store.put(this@ReaderActivity, it) } }
-            onNotes = { article?.let { Store.put(this@ReaderActivity, it) } }
+            onMarks = { article?.let { keep(it) } }
+            // Every mark made or rubbed out is copied into Zibaldone as it stands
+            onNotes = { article?.let { keep(it); if (book == null) runCatching { Zibaldone.sync(this@ReaderActivity, it) } } }
             onSelection = { sel -> showBar(sel) }
             onShape = { placeRibbon() }
-            onCover = { article?.let { Store.put(this@ReaderActivity, it) } }
+            onCover = { article?.let { keep(it) } }
             onShutTap = { hint() }
+            canFold = book == null
         }
         trimRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -87,7 +99,7 @@ class ReaderActivity : Activity() {
             addView(button("A−") { size(-1) })
             addView(button("A+") { size(1) })
             addView(button("Paper") { showPaper() })
-            addView(button("Marks") { showMarks() })
+            addView(if (book != null) button("Sources") { showSources() } else button("Marks") { showMarks() })
             addView(button("Settings") { showSettings() })
             addView(button("Shelf") { shelf() })
         }
@@ -147,7 +159,14 @@ class ReaderActivity : Activity() {
             it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         reader.show(a, intent.getIntExtra("plate", -1))
+        if (at >= 0 && book == null) {
+            val end = intent.getIntExtra(EXTRA_END, at)
+            if (end > at) root.post { reader.beckon(at, end) }
+        }
     }
+
+    /** Saves where you are: a read in the shelf's store, Zibaldone in its own few preferences. */
+    private fun keep(a: Article) { if (book != null) Zibaldone.remember(this, a) else Store.put(this, a) }
 
     private lateinit var paper: Paper
     private lateinit var shutHint: TextView
@@ -200,6 +219,57 @@ class ReaderActivity : Activity() {
         }
     }
 
+    // ---- Zibaldone
+
+    /** The reads the commonplace book's passages came from, each with how many; tap one to turn to its section. */
+    private fun showSources() {
+        val b = book ?: return
+        Sheet.show(this, "Sources") { sh ->
+            if (b.sections.isEmpty()) {
+                sh.body.addView(text("Nothing gathered yet. Highlight or underline a passage in any read and it is copied into Zibaldone with where it came from. It stays even after the read has left the shelf.", 14.5f, Kit.MUTED).apply { setLineSpacing(0f, 1.3f) })
+                return@show
+            }
+            val card = Card(this)
+            b.sections.forEachIndexed { k, g ->
+                val p0 = g.first()
+                val sub = listOfNotNull("${g.size} passage${if (g.size == 1) "" else "s"}", p0.site.takeIf { it.isNotBlank() }, if (p0.gone) "off the shelf" else null).joinToString(" · ")
+                card.row(Row(this, p0.title, sub, null) { sh.dismiss(); reader.sections.getOrNull(k)?.let { reader.goTo(it.first) } })
+            }
+            sh.body.addView(card)
+        }
+    }
+
+    /** Takes a passage out of the book: a kept one for good, a live one rubbed out of its read too. */
+    private fun removePassage(p: Zibaldone.Passage) {
+        val words = if (p.gone) "Take this passage out of Zibaldone for good? Its read has left the shelf, so nothing else holds it."
+            else "Take this passage out of Zibaldone? Its marks in “${p.title}” are rubbed out too: Zibaldone holds every passage you mark."
+        Sheet.show(this, "Remove the passage", action = "Remove" to { sh: Sheet ->
+            if (p.gone) Zibaldone.forget(this, p.id) else Zibaldone.rubOut(this, p)
+            sh.dismiss(); refreshBook()
+        }) { sh -> sh.body.addView(text(words, 14.5f, Kit.MUTED).apply { setLineSpacing(0f, 1.3f) }) }
+    }
+
+    /** A kept passage's read, shared to Dorso again: its passages go back onto its pages. */
+    private fun fetchAgain(p: Zibaldone.Passage) {
+        Sheet.show(this, p.title, action = "Fetch it" to { sh: Sheet ->
+            sh.dismiss()
+            startActivity(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, p.url).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            finish()
+        }) { sh -> sh.body.addView(text("This read has left the shelf. Fetch it again? Every passage you kept from it goes back onto its pages, marked as before.", 14.5f, Kit.MUTED).apply { setLineSpacing(0f, 1.3f) }) }
+    }
+
+    /** Sets the commonplace book again (a passage came or went), keeping your place. */
+    private fun refreshBook() {
+        if (book == null) return
+        val at = reader.currentOffset()
+        val b = Zibaldone.book(this)
+        book = b; bookStamp = Zibaldone.stamp(this)
+        b.article.offset = at
+        article = b.article
+        reader.show(b.article)
+    }
+
     private fun prefs() = getSharedPreferences("dorso", Context.MODE_PRIVATE)
 
     // ---- Paper
@@ -245,15 +315,35 @@ class ReaderActivity : Activity() {
             pressable()
             setOnClickListener { onTap() }
         }, LinearLayout.LayoutParams(-2, -2).apply { setMargins(px(2), px(2), px(2), px(2)) })
-        if (Lookup.isWord(sel.text)) add("Define") { define(sel.text); reader.clearSelection() }
-        add("Search") { search(sel.text); reader.clearSelection() }
-        add("Highlight", Note.HIGHLIGHT in sel.kinds) { reader.toggle(Note.HIGHLIGHT) }
-        add("Underline", Note.UNDERLINE in sel.kinds) { reader.toggle(Note.UNDERLINE) }
-        if (sel.kinds.isNotEmpty()) add("Remove") { reader.erase(null) }
-        add("Copy") {
+        fun copy(t: String) {
             getSystemService(android.content.ClipboardManager::class.java)
-                ?.setPrimaryClip(android.content.ClipData.newPlainText("Dorso", sel.text))
+                ?.setPrimaryClip(android.content.ClipData.newPlainText("Dorso", t))
             reader.clearSelection()
+        }
+        val b = book
+        val entry = b?.let { reader.entryAt(sel.start).takeIf { it >= 0 } ?: reader.entryAt((sel.start + sel.end) / 2) } ?: -1
+        val p = if (b != null && entry >= 0) b.passages.getOrNull(entry) else null
+        if (b != null) {
+            // Zibaldone: a passage opens at its line in its read, goes out with its source, or comes out of the book
+            if (p != null) {
+                if (!p.gone) add("Open") { reader.clearSelection(); open(this, p.read, p.start, p.end, fromBook = true) }
+                else if (p.url.startsWith("http")) add("Fetch again") { reader.clearSelection(); fetchAgain(p) }
+                if (Lookup.isWord(sel.text)) add("Define") { define(sel.text); reader.clearSelection() }
+                add("Share") { reader.clearSelection(); Zibaldone.share(this, p) }
+                add("Copy") { copy(Zibaldone.shared(p)) }
+                add("Remove") { reader.clearSelection(); removePassage(p) }
+            } else {
+                if (Lookup.isWord(sel.text)) add("Define") { define(sel.text); reader.clearSelection() }
+                add("Search") { search(sel.text); reader.clearSelection() }
+                add("Copy") { copy(sel.text) }
+            }
+        } else {
+            if (Lookup.isWord(sel.text)) add("Define") { define(sel.text); reader.clearSelection() }
+            add("Search") { search(sel.text); reader.clearSelection() }
+            add("Highlight", Note.HIGHLIGHT in sel.kinds) { reader.toggle(Note.HIGHLIGHT) }
+            add("Underline", Note.UNDERLINE in sel.kinds) { reader.toggle(Note.UNDERLINE) }
+            if (sel.kinds.isNotEmpty()) add("Remove") { reader.erase(null) }
+            add("Copy") { copy(sel.text) }
         }
         // Above the selection if there's room, else beneath its handles; never off the window
         bar.measure(View.MeasureSpec.makeMeasureSpec(root.width, View.MeasureSpec.AT_MOST), View.MeasureSpec.UNSPECIFIED)
@@ -318,7 +408,7 @@ class ReaderActivity : Activity() {
     private fun size(d: Int) {
         reader.typeStep = reader.typeStep + d
         prefs().edit().putInt("type", reader.typeStep).apply()
-        article?.let { it.offset = reader.currentOffset(); Store.put(this, it) }
+        article?.let { it.offset = reader.currentOffset(); keep(it) }
     }
 
     private fun showTrim(on: Boolean) {
@@ -443,12 +533,14 @@ class ReaderActivity : Activity() {
         val wasDark = Kit.dark
         Stock.apply(this)
         if (wasDark != Kit.dark) { article?.let { it.offset = reader.currentOffset(); reader.show(it) }; paintTrim() }
+        // Back from a read opened at a passage: if a mark changed there, the book follows
+        if (book != null && Zibaldone.stamp(this) != bookStamp) refreshBook()
     }
 
     override fun onPause() {
         super.onPause()
         if (!::reader.isInitialized) return
-        article?.let { it.offset = reader.currentOffset(); Store.put(this, it) }
+        article?.let { it.offset = reader.currentOffset(); keep(it) }
         Nightstand.refresh(this)
         ReadingProvider.changed(this)
     }
@@ -466,11 +558,24 @@ class ReaderActivity : Activity() {
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
     }
 
+    /** The spine or Back: onto the shelf, or back to Zibaldone if the read was opened at one of its passages. */
+    private fun back() {
+        if (!fromBook) { shelf(); return }
+        finish()
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+    }
+
     @Deprecated("Back closes the book onto the shelf")
-    override fun onBackPressed() { shelf() }
+    override fun onBackPressed() { back() }
 
     companion object {
         const val EXTRA_ID = "id"
+        const val EXTRA_AT = "at"
+        const val EXTRA_END = "end"
+        const val EXTRA_FROM_BOOK = "fromBook"
         fun open(c: Context, id: String) = c.startActivity(Intent(c, ReaderActivity::class.java).putExtra(EXTRA_ID, id))
+        /** Opens a read at a passage (from Zibaldone), the passage drawn to the eye as the page settles. */
+        fun open(c: Context, id: String, at: Int, end: Int, fromBook: Boolean) = c.startActivity(Intent(c, ReaderActivity::class.java)
+            .putExtra(EXTRA_ID, id).putExtra(EXTRA_AT, at).putExtra(EXTRA_END, end).putExtra(EXTRA_FROM_BOOK, fromBook))
     }
 }

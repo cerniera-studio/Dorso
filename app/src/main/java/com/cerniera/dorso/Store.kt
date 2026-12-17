@@ -10,8 +10,13 @@ import org.json.JSONObject
  * 12 Dec 2026). A plate's [text] is its caption and [img] its picture: the address it came from
  * until it is fetched, then the file's name in the read's own plates folder ([Plates]).
  */
-data class Block(val kind: Int, val text: String, val img: String = "") {
-    companion object { const val PARA = 0; const val HEAD = 1; const val QUOTE = 2; const val PLATE = 3 }
+data class Block(val kind: Int, val text: String, val img: String = "", val marks: Int = 0) {
+    /**
+     * [ENTRY] and [SOURCE] set Zibaldone's commonplace book (17 Dec 2026), never a read: a marked
+     * passage (its [marks] the kinds it was marked with, [Zibaldone.HL] and [Zibaldone.UL]) and the
+     * line under a read's title saying where it came from.
+     */
+    companion object { const val PARA = 0; const val HEAD = 1; const val QUOTE = 2; const val PLATE = 3; const val ENTRY = 4; const val SOURCE = 5 }
 }
 
 /**
@@ -62,7 +67,11 @@ object Store {
 
     fun put(c: Context, a: Article) { File(dir(c), "${a.id}.json").writeText(write(a).toString()) }
 
-    fun remove(c: Context, id: String) { File(dir(c), "$id.json").delete(); Plates.dir(c, id).deleteRecursively() }
+    /** Takes a read off the shelf. Its marked passages stay in Zibaldone (17 Dec 2026). */
+    fun remove(c: Context, id: String) {
+        get(c, id)?.let { runCatching { Zibaldone.keep(c, it) } }
+        File(dir(c), "$id.json").delete(); Plates.dir(c, id).deleteRecursively()
+    }
 
     fun byUrl(c: Context, url: String): Article? = all(c).firstOrNull { it.url == url }
 

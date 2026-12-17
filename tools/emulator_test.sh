@@ -227,6 +227,42 @@ if [ $n -eq 39 ]; then echo "::notice::nightstand drawn at all 13 sizes in 3 fin
 adb exec-out run-as $PKG cat files/preview_nightstand.png > shot-preview-nightstand.png 2>/dev/null
 adb shell am broadcast -a android.appwidget.action.APPWIDGET_UPDATE -n $PKG/.Nightstand --eia appWidgetIds 1 >/dev/null; sleep 2
 
+# Zibaldone (17 Dec 2026): the commonplace book. Two passages marked on the sample (a highlight and a
+# pencil line overlapping read as one passage, and a second highlight): the shelf shows the book
+# first; the book opens with two entries carrying their marks; a passage opens at its line in the
+# sample, drawn to the eye; the sample taken off the shelf leaves both passages kept in the book.
+size 1503 1568
+zcount() { adb shell run-as $PKG cat files/zibaldone.json 2>/dev/null | grep -o '"id"' | wc -l | tr -d ' '; }
+zgone() { adb shell run-as $PKG cat files/zibaldone.json 2>/dev/null | grep -o '"gone":true' | wc -l | tr -d ' '; }
+adb shell am start -W -n $PKG/.MainActivity --es mark "2205-2330:0;2300-2400:1;3000-3120:0" >/dev/null; sleep 4
+adb exec-out screencap -p > shot-zibaldone-shelf.png
+if [ "$(zcount)" = "2" ]; then echo "::notice::zibaldone: three marks gathered as two passages"; else echo "::error::zibaldone: wanted 2 passages, found $(zcount)"; fail=1; fi
+adb shell am start -W -n $PKG/.MainActivity --es open zibaldone >/dev/null; sleep 5
+adb exec-out screencap -p > shot-zibaldone-book.png
+if [ "$(field entries)" = "2" ] && [ "$(field notes)" = "3" ]; then echo "::notice::zibaldone: the book holds 2 entries, their 3 marks drawn"; else echo "::error::zibaldone book: entries=$(field entries) notes=$(field notes)"; fail=1; fi
+adb shell cmd uimode night yes; sleep 3; adb exec-out screencap -p > shot-zibaldone-night.png
+adb shell cmd uimode night no; sleep 2
+size 1680 719; sleep 3; adb exec-out screencap -p > shot-zibaldone-cover.png
+size 1503 1568
+adb shell input keyevent KEYCODE_BACK; sleep 2
+adb shell am start -W -n $PKG/.MainActivity --es open zibaldone --ei passage 1 >/dev/null; sleep 1.2
+adb exec-out screencap -p > shot-zibaldone-opened.png
+sleep 3
+bk=$(layout | python3 -c "import json,sys; b=json.load(sys.stdin).get('beckon'); print(b[0] if b else '')" 2>/dev/null)
+off=$(offset)
+if [ "$bk" = "2205" ] && [ -n "$off" ] && [ "$off" -le 2205 ]; then echo "::notice::zibaldone: passage 1 opened at its line ($off), drawn to the eye"; else echo "::error::zibaldone: passage 1 not opened at its line (beckon=$bk offset=$off)"; fail=1; fi
+adb shell input keyevent KEYCODE_BACK; sleep 2
+if adb shell dumpsys activity activities | grep -A3 "topResumedActivity\|mResumedActivity" | grep -q ReaderActivity; then echo "::notice::zibaldone: Back returns to the book"; else echo "::warning::zibaldone: Back did not return to the book"; fi
+adb shell input keyevent KEYCODE_BACK; sleep 2
+adb shell am start -W -n $PKG/.MainActivity --es remove sample >/dev/null; sleep 3
+adb exec-out screencap -p > shot-zibaldone-shelf-after.png
+if [ "$(zcount)" = "2" ] && [ "$(zgone)" = "2" ]; then echo "::notice::zibaldone: the sample removed, both passages kept"; else echo "::error::zibaldone after removal: passages=$(zcount) kept=$(zgone)"; fail=1; fi
+adb shell am start -W -n $PKG/.MainActivity --es open zibaldone >/dev/null; sleep 4
+adb exec-out screencap -p > shot-zibaldone-kept.png
+if [ "$(field entries)" = "2" ]; then echo "::notice::zibaldone: kept passages still in the book"; else echo "::error::zibaldone: kept entries=$(field entries)"; fail=1; fi
+if crashed; then echo "::error::crash in Zibaldone"; fail=1; fi
+adb shell input keyevent KEYCODE_BACK; sleep 1
+
 if crashed; then echo "::error::Dorso crashed"; fail=1; fi
 { echo "Dorso log"; adb logcat -d -s AndroidRuntime:E; } > app-log.txt
 adb shell wm size reset; adb shell wm density reset

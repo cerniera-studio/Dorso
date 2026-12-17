@@ -39,6 +39,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -172,6 +173,16 @@ class ReaderView(c: Context) : View(c) {
     /** Called when a passage is marked or unmarked, to save the read. */
     var onNotes: (() -> Unit)? = null
     private var plain = ""
+    /** Where the opening's drop cap stands, its letter, and its small capitals as written (Zibaldone quotes them back). */
+    private var capAt = -1; private var capLetter = ""; private var capLead = ""
+    /** Zibaldone: each entry's characters, in order. */
+    var entries: List<IntArray> = emptyList(); private set
+    /** Where each heading starts, and its words (Zibaldone's sections). */
+    var sections: List<Pair<Int, String>> = emptyList(); private set
+    /** The entry (Zibaldone) a character lies in, or -1. */
+    fun entryAt(off: Int) = entries.indexOfFirst { off >= it[0] && off < it[1] }
+    /** Folding a page's corner (off in Zibaldone, whose pages are set afresh as passages come and go). */
+    var canFold = true
     private var selStart = -1; private var selEnd = -1
     /** Where the finger took hold of a handle, relative to the handle's line. */
     private var grabDx = 0f; private var grabDy = 0f
@@ -192,6 +203,16 @@ class ReaderView(c: Context) : View(c) {
         offset = a.offset.coerceAtLeast(0)
         loadPlates(a)
         text = build(a)
+        // Zibaldone: each entry carries the marks it was made with, drawn as on the read's own page
+        if (a.id == Zibaldone.ID) {
+            a.notes.clear()
+            var i = 0
+            for (b in a.blocks) if (b.kind == Block.ENTRY) {
+                val r = entries.getOrNull(i++) ?: break
+                if (b.marks and Zibaldone.HL != 0) a.notes += Note(r[0], r[1], Note.HIGHLIGHT)
+                if (b.marks and Zibaldone.UL != 0) a.notes += Note(r[0], r[1], Note.UNDERLINE)
+            }
+        }
         // A new read with a frontispiece opens on it, under its tissue, as a book does
         if (held == null && a.progress == 0f && a.offset == 0 && plateFront.firstOrNull() == true) held = Pager.code(0, Pager.TISSUE)
         if (plate >= 0 && plate < plateFiles.size) held = Pager.code(plate, Pager.TISSUE)
@@ -205,6 +226,8 @@ class ReaderView(c: Context) : View(c) {
 
     private fun build(a: Article): CharSequence {
         val sb = SpannableStringBuilder()
+        capAt = -1; capLetter = ""; capLead = ""
+        val ents = ArrayList<IntArray>(); val secs = ArrayList<Pair<Int, String>>()
         fun span(o: Any, from: Int) = sb.setSpan(o, from, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         // Sizes are set relative to the body (RelativeSizeSpan-like, via AbsoluteSizeSpan on dip), applied at layout
         var s = sb.length
@@ -230,8 +253,24 @@ class ReaderView(c: Context) : View(c) {
             when (b.kind) {
                 Block.HEAD -> {
                     s = sb.length; sb.append('\n'); span(Rel(.6f), s)
+                    secs += sb.length to b.text
                     s = sb.length; sb.append(b.text).append('\n')
                     span(TypefaceSpan(Kit.sans(context, 560)), s); span(Rel(1.1f), s)
+                    indent = false
+                }
+                Block.SOURCE -> {
+                    // Zibaldone: where a section's passages came from, as a byline is set
+                    s = sb.length; sb.append(b.text.uppercase()).append('\n')
+                    span(TypefaceSpan(Kit.sans(context, 500)), s); span(Rel(.6f), s); span(Spacing(.12f), s); span(ForegroundColorSpan(Stock.ACCENT), s)
+                    indent = false
+                }
+                Block.ENTRY -> {
+                    // Zibaldone: a passage, numbered in the margin as a commonplace book's entries are
+                    s = sb.length; sb.append('\n'); span(Rel(.55f), s)
+                    s = sb.length; sb.append(b.text)
+                    ents += intArrayOf(s, sb.length)
+                    sb.append('\n')
+                    span(EntryNo(ents.size), s)
                     indent = false
                 }
                 Block.QUOTE -> {
@@ -250,6 +289,8 @@ class ReaderView(c: Context) : View(c) {
                     s = sb.length
                     val rest = b.text.substring(1)
                     val lead = Regex("""^\S*(\s+\S+){0,3}""").find(rest)?.value.orEmpty()
+                    capAt = s; capLetter = b.text.substring(0, 1)
+                    capLead = if (lead.uppercase().length == lead.length) lead else lead.uppercase()
                     sb.append(lead.uppercase())
                     span(Rel(.84f), s); span(Spacing(.07f), s)
                     sb.append(rest.substring(lead.length)).append('\n')
@@ -263,6 +304,7 @@ class ReaderView(c: Context) : View(c) {
             }
         }
         plateAt = at.toIntArray(); plateFront = front.toBooleanArray()
+        entries = ents; sections = secs
         return sb
     }
 
@@ -310,6 +352,28 @@ class ReaderView(c: Context) : View(c) {
         }
     }
 
+    /** Zibaldone: an entry's number in the margin, resolved when the type size is known. */
+    private class EntryNo(val n: Int)
+
+    /**
+     * An entry set in from the margin, its number hung in the margin beside its first line: small
+     * old-style figures in the display face, champagne, as a hand numbers a commonplace book.
+     */
+    private inner class EntrySpan(val n: Int, body: Float) : LeadingMarginSpan {
+        private val np = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Kit.display(context); textSize = body * .92f; textAlign = Paint.Align.RIGHT
+        }
+        private val w = (body * 2.1f).toInt()
+        override fun getLeadingMargin(first: Boolean) = w
+        override fun drawLeadingMargin(c: Canvas, p: Paint, x: Int, dir: Int, top: Int, baseline: Int, bottom: Int,
+                                       text: CharSequence, start: Int, end: Int, first: Boolean, layout: Layout?) {
+            val sp = text as? Spanned ?: return
+            if (sp.getSpanStart(this) != start) return       // the number stands by the entry's first line only
+            np.color = Stock.ACCENT
+            c.drawText("$n", x + w - np.textSize * .7f, baseline.toFloat(), np)
+        }
+    }
+
     /** A size relative to the body, resolved when the type size is known. */
     private class Rel(val k: Float)
     /** A first-line and following-line indent in ems, resolved when the type size is known. */
@@ -325,6 +389,7 @@ class ReaderView(c: Context) : View(c) {
                 is Rel -> AbsoluteSizeSpan((px * o.k).toInt())
                 is Margin -> LeadingMarginSpan.Standard((px * o.first).toInt(), (px * o.rest).toInt())
                 is DropCap -> DropCapSpan(o.letter, px)
+                is EntryNo -> EntrySpan(o.n, px)
                 else -> o
             }
             out.setSpan(real, st, en, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -589,7 +654,11 @@ class ReaderView(c: Context) : View(c) {
         chrome.textSize = 10.5f * dp * resources.configuration.fontScale
         chrome.letterSpacing = .16f
         chrome.color = withAlpha(Stock.MUTED and 0xFFFFFF, chromeAlpha * .9f)
-        val headText = (if (mode != Mode.SINGLE && side == 0) a.site.ifBlank { a.title } else a.title).uppercase()
+        val headText = (if (a.id == Zibaldone.ID) {
+            // Zibaldone: the book's name on the left, the section's read on the right (or alone)
+            if (mode != Mode.SINGLE && side == 0) a.title
+            else sections.lastOrNull { it.first <= pageStart(page) }?.second ?: sections.firstOrNull()?.takeIf { it.first < pageEnd(page) }?.second ?: a.title
+        } else if (mode != Mode.SINGLE && side == 0) a.site.ifBlank { a.title } else a.title).uppercase()
         val fitted = TextUtils.ellipsize(headText, chrome, r.width(), TextUtils.TruncateAt.END).toString()
         chrome.textAlign = Paint.Align.CENTER
         c.drawText(fitted, r.centerX(), r.top - 20f * dp, chrome)
@@ -940,7 +1009,7 @@ class ReaderView(c: Context) : View(c) {
 
     /** The side whose top outer corner is under (x, y), within a finger's reach. */
     private fun cornerAt(x: Float, y: Float): Int {
-        if (closed || leafA >= 0 || slipA >= 0) return -1
+        if (!canFold || closed || leafA >= 0 || slipA >= 0) return -1
         val reach = 56f * dp
         for (side in 0..1) {
             val page = pageOnSide(side) ?: continue
@@ -1008,6 +1077,30 @@ class ReaderView(c: Context) : View(c) {
     }
 
     fun fractionAt(off: Int): Float = layout?.text?.length?.takeIf { it > 0 }?.let { off.toFloat() / it } ?: 0f
+
+    private var beckonS = 0; private var beckonE = 0; private var beckonK = 0f
+    private var beckonAnim: ValueAnimator? = null
+
+    /** Draws the eye to a passage (opened from Zibaldone): a wash that breathes in and out twice. */
+    fun beckon(s: Int, e: Int) {
+        beckonAnim?.cancel()
+        beckonS = s; beckonE = e
+        record()
+        beckonAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 2200; startDelay = 420
+            addUpdateListener { v ->
+                val t = v.animatedFraction
+                // two breaths, the second softer
+                beckonK = if (t < .5f) sin(t * 2 * PI.toFloat()).let { it * it } else .65f * sin((t - .5f) * 2 * PI.toFloat()).let { it * it }
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationStart(an: Animator) { performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+                override fun onAnimationEnd(an: Animator) { beckonK = 0f; invalidate() }
+            })
+            start()
+        }
+    }
 
     /** Opens the book at [off] (a mark), as if you'd turned to it. */
     fun goTo(off: Int) {
@@ -1711,6 +1804,15 @@ class ReaderView(c: Context) : View(c) {
             val s = max(n.start, from); val e = min(n.end, to)
             if (n.kind == Note.HIGHLIGHT) highlight(c, lay, s, e, fm, n.start) else underline(c, lay, s, e, n.start)
         }
+        if (beckonK > 0f && beckonE > from && beckonS < to) {
+            // A passage just opened from Zibaldone: a soft wash breathes over it, twice, then goes
+            ink.style = Paint.Style.FILL
+            ink.color = withAlpha(Stock.ACCENT and 0xFFFFFF, beckonK * (if (Kit.dark) .38f else .30f))
+            segments(lay, max(beckonS, from), min(beckonE, to)) { ln, x0, x1 ->
+                val base = lay.getLineBaseline(ln).toFloat()
+                c.drawRoundRect(x0 - 3f * dp, base + fm.ascent * 1.0f, x1 + 3f * dp, base + fm.descent * 1.35f, 3f * dp, 3f * dp, ink)
+            }
+        }
         if (hasSelection && selEnd > from && selStart < to) {
             ink.style = Paint.Style.FILL
             ink.color = withAlpha(Stock.ACCENT and 0xFFFFFF, if (Kit.dark) .34f else .28f)
@@ -2139,6 +2241,9 @@ class ReaderView(c: Context) : View(c) {
             .put("closed", closed)
             .put("cover", style())
             .put("marks", article?.marks?.size ?: 0)
+            .put("notes", article?.notes?.size ?: 0)
+            .put("entries", entries.size)
+            .put("beckon", if (beckonE > beckonS) JSONArray(listOf(beckonS, beckonE)) else JSONObject.NULL)
             .put("plates", plateFiles.size)
             .put("onPlate", held?.let { "${Pager.plateOf(it) + 1}:${listOf("tissue", "plate", "turned")[Pager.faceOf(it)]}" } ?: JSONObject.NULL)
             .put("view", JSONArray(listOf(width, height)))
@@ -2157,6 +2262,16 @@ class ReaderView(c: Context) : View(c) {
     }
 
     companion object {
+        /**
+         * A read's text as the reader sets it, without showing it: for Zibaldone to quote marked
+         * passages and find them again. The same [build], so the characters always agree.
+         */
+        fun settingOf(c: Context, a: Article): Zibaldone.Setting {
+            val v = ReaderView(c)
+            val t = v.build(a).toString()
+            return Zibaldone.Setting(t, v.capAt, v.capLetter, v.capLead)
+        }
+
         /** Body sizes, sp. */
         val SIZES = floatArrayOf(15.5f, 17f, 18.5f, 20f, 22f, 24f)
     }

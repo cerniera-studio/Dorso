@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
@@ -540,7 +541,7 @@ class ReaderView(c: Context) : View(c) {
             slipA >= 0 -> drawSlip(c)
             leafA >= 0 -> drawTurn(c)
             closed -> drawJacket(c, style())
-            else -> { drawSpread(c, spread, 0f); drawHandles(c) }
+            else -> { drawSpread(c, spread, 0f); drawHandles(c); drawLoupe(c) }
         }
         drawProgress(c)
     }
@@ -1555,9 +1556,11 @@ class ReaderView(c: Context) : View(c) {
         anchorS = w[0]; anchorE = w[1]
         select(w[0], w[1]); level = 0
         grip = 3
+        heldLine = layout?.getLineForOffset(w[0]) ?: -1
+        onSelection?.invoke(null)          // an earlier selection's bar goes with it, never left floating
         parent?.requestDisallowInterceptTouchEvent(true)
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        loupe(x, y)
+        caret(w[0], false)?.let { loupe(x, it) }
         return true
     }
 
@@ -1569,7 +1572,8 @@ class ReaderView(c: Context) : View(c) {
         val line = lay.getLineForVertical((y - r.top + lay.getLineTop(starts[page])).toInt())
         val raw = wordAround(lay.getOffsetForHorizontal(line, x - r.left))
         android.util.Log.i("DorsoSelect", "took '" + plain.substring(w[0], w[1]) + "' (layout alone: '" +
-            (raw?.let { plain.substring(it[0], it[1]) } ?: "") + "') space added " + added(lay, line))
+            (raw?.let { plain.substring(it[0], it[1]) } ?: "") + "') space added " + added(lay, line) +
+            " line height " + (lay.getLineBottom(line) - lay.getLineTop(line)))
     }
 
     private fun select(s: Int, e: Int) {
@@ -1588,14 +1592,15 @@ class ReaderView(c: Context) : View(c) {
         val before = selStart to selEnd
         when (grip) {
             3 -> {
-                val off = offsetAt(x, y) ?: return
+                val off = offsetHeld(x, y) ?: return
                 val w = wordAround(off)
-                if (off < anchorS) select(w?.get(0) ?: off, anchorE) else select(anchorS, w?.get(1) ?: off)
-                loupe(x, y)
+                val back = off < anchorS
+                if (back) select(w?.get(0) ?: off, anchorE) else select(anchorS, w?.get(1) ?: off)
+                caret(if (back) selStart else selEnd, !back)?.let { loupe(x, it) }
             }
             1, 2 -> {
                 val tx = x + grabDx; val ty = y + grabDy
-                val off = offsetAt(tx, ty) ?: return
+                val off = offsetHeld(tx, ty) ?: return
                 val w = wordAround(off)
                 if (grip == 1) {
                     val st = (w?.get(0) ?: off).coerceAtMost(selEnd - 1)
@@ -1605,27 +1610,92 @@ class ReaderView(c: Context) : View(c) {
                     val en = (w?.get(1) ?: off).coerceAtLeast(selStart + 1)
                     if (off < selStart) { val st = w?.get(0) ?: off; select(min(st, selStart - 1), selStart); grip = 1 } else select(selStart, en)
                 }
-                caret(if (grip == 1) selStart else selEnd, grip == 2)?.let { loupe(it[0], (it[1] + it[2]) / 2f) }
+                caret(if (grip == 1) selStart else selEnd, grip == 2)?.let { loupe(tx, it) }
             }
         }
         if (before != (selStart to selEnd)) performHapticFeedback(HapticFeedbackConstants.TEXT_HANDLE_MOVE)
     }
 
-    // ---- The loupe: the words under the finger, magnified above it
-    private var magnifier: android.widget.Magnifier? = null
-    private fun loupe(x: Float, y: Float) {
-        val m = magnifier ?: runCatching {
-            android.widget.Magnifier.Builder(this)
-                .setSize((150 * dp).toInt(), (52 * dp).toInt())
-                .setCornerRadius(26 * dp)
-                .setInitialZoom(1.35f)
-                .setElevation(6 * dp)
-                .setDefaultSourceToMagnifierOffset(0, -(64 * dp).toInt())
-                .build()
-        }.getOrNull()?.also { magnifier = it } ?: return
-        m.show(x, y)
+    // ---- Holding the line (17 Dec 2026)
+    //
+    // Mechack's recording: dragging a handle along "constituted as a Swiss" dropped the selection
+    // onto the line below, because a finger never moves dead level and the line under it changed
+    // the moment it strayed past a line's edge. As Chrome does, the end now keeps to its line until
+    // the finger has clearly gone to another: almost half a line beyond its band either way.
+
+    /** The line the moving end keeps to, or -1. */
+    private var heldLine = -1
+
+    /** As [offsetAt], but staying on [heldLine] until the finger is well clear of it. */
+    private fun offsetHeld(x: Float, y: Float): Int? {
+        val lay = layout ?: return null
+        val side = sideAt(x, y).takeIf { it >= 0 } ?: return null
+        val page = spreads[spread][side]
+        val r = textRects[side]
+        val first = starts[page]; val last = lastLine(page)
+        val ly = y - r.top + lay.getLineTop(first)
+        val h = heldLine
+        if (h in first..last) {
+            val t = lay.getLineTop(h).toFloat(); val b = lay.getLineBottom(h).toFloat()
+            val give = (b - t) * HOLD
+            if (ly >= t - give && ly < b + give) return offsetOnLine(lay, h, x - r.left)
+        }
+        val off = offsetAt(x, y) ?: return null
+        heldLine = lay.getLineForOffset(off).coerceIn(first, last)
+        return off
     }
-    private fun unloupe() { magnifier?.dismiss() }
+
+    // ---- The loupe: the words being chosen, enlarged above their line (17 Dec 2026)
+    //
+    // The platform magnifier copied the window without the paper under the print on the Fold, so its
+    // enlarged words floated over the page's own and the two read as one smear. The loupe is now
+    // drawn here: a lens of the same paper and grain, set in a champagne bezel with a fine inner
+    // light, floating a little above the line on a soft shadow. It keeps to the line being chosen
+    // and slides along it with the finger, as Chrome's does, so the words are never under the hand.
+
+    private var loupeOn = false
+    private var loupeX = 0f
+    private var loupeTop = 0f
+    private var loupeBottom = 0f
+    private val loupePath = Path()
+    private val bezel = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    /** Shows the loupe at [x] along the line whose caret is [car] (x, line top, under its baseline). */
+    private fun loupe(x: Float, car: FloatArray) {
+        loupeOn = true; loupeX = x; loupeTop = car[1]; loupeBottom = car[2]
+        invalidate()
+    }
+    private fun unloupe() { if (loupeOn) { loupeOn = false; invalidate() } }
+
+    private fun drawLoupe(c: Canvas) {
+        if (!loupeOn || !hasSelection) return
+        val w = 164f * dp; val h = 54f * dp; val zoom = 1.32f; val edge = 8f * dp
+        val focusY = (loupeTop + loupeBottom) / 2f
+        val cx = loupeX.coerceIn(w / 2 + edge, (width - w / 2 - edge).coerceAtLeast(w / 2 + edge))
+        // Above the line, clear of it; below only where the top of the window leaves no room
+        var cy = loupeTop - 14f * dp - h / 2
+        if (cy - h / 2 < edge) cy = loupeBottom + 40f * dp + h / 2
+        val rr = RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+        val rad = h / 2
+        ink.style = Paint.Style.FILL; ink.color = Stock.GROUND
+        ink.setShadowLayer(12f * dp, 0f, 4f * dp, withAlpha(0x000000, if (Kit.dark) .6f else .24f))
+        c.drawRoundRect(rr, rad, rad, ink)
+        ink.clearShadowLayer()
+        c.save()
+        loupePath.reset(); loupePath.addRoundRect(rr, rad, rad, Path.Direction.CW)
+        c.clipPath(loupePath)
+        c.drawPaint(grain())
+        // The page itself, enlarged about the point being chosen: print, marks and selection alike
+        c.translate(cx, cy); c.scale(zoom, zoom); c.translate(-loupeX, -focusY)
+        drawSpread(c, spread, 0f)
+        c.restore()
+        // The bezel: a champagne rim, and inside it a hair of light, as on polished metal
+        bezel.strokeWidth = 1.2f * dp; bezel.color = withAlpha(Stock.ACCENT and 0xFFFFFF, .85f)
+        c.drawRoundRect(rr, rad, rad, bezel)
+        val inner = RectF(rr).apply { inset(1.8f * dp, 1.8f * dp) }
+        bezel.strokeWidth = .7f * dp; bezel.color = withAlpha(if (Kit.dark) 0xF3ECDD else 0xFFFFFF, if (Kit.dark) .12f else .55f)
+        c.drawRoundRect(inner, rad - 1.8f * dp, rad - 1.8f * dp, bezel)
+    }
 
     /** How far the last tap inside the selection has widened it: 0 as chosen, 1 the sentence, 2 the paragraph. */
     private var level = 0
@@ -1663,6 +1733,7 @@ class ReaderView(c: Context) : View(c) {
         val top = a?.get(1) ?: b?.get(1) ?: 0f
         val bottom = b?.get(2) ?: a?.get(2) ?: height.toFloat()
         val l = min(a?.get(0) ?: 0f, b?.get(0) ?: width.toFloat()); val r = max(a?.get(0) ?: 0f, b?.get(0) ?: width.toFloat())
+        layout?.let { lay -> android.util.Log.i("DorsoSelect", "settled lines " + lay.getLineForOffset(selStart) + "-" + lay.getLineForOffset(max(selStart, selEnd - 1)) + " '" + plain.substring(selStart, selEnd) + "'") }
         onSelection?.invoke(Selection(selStart, selEnd, plain.substring(selStart, selEnd).trim(), RectF(l, top, r, bottom), kindsOver(selStart, selEnd)))
     }
 
@@ -2156,6 +2227,7 @@ class ReaderView(c: Context) : View(c) {
             grip = handleAt(e.x, e.y)
             if (grip > 0) {
                 caret(if (grip == 1) selStart else selEnd, grip == 2)?.let { h -> grabDx = h[0] - e.x; grabDy = (h[1] + h[2]) / 2f - e.y }
+                heldLine = layout?.getLineForOffset(if (grip == 1) selStart else max(selStart, selEnd - 1)) ?: -1
                 parent?.requestDisallowInterceptTouchEvent(true)
                 onSelection?.invoke(null)
                 return true
@@ -2263,6 +2335,9 @@ class ReaderView(c: Context) : View(c) {
     }
 
     companion object {
+        /** How far past its line, as a share of the line's height, a finger may stray before the moving end leaves it. */
+        private const val HOLD = .45f
+
         /**
          * A read's text as the reader sets it, without showing it: for Zibaldone to quote marked
          * passages and find them again. The same [build], so the characters always agree.

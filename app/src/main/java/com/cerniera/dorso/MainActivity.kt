@@ -144,12 +144,12 @@ class MainActivity : Activity() {
             Nightstand.refresh(this)
             i.removeExtra("nightstand")
         }
-        // For the emulator walk (Zibaldone): mark passages on the sample ("start-end:kind;…", kind 0
+        // For the emulator walk (Zibaldone): mark passages on the sample ("start-end:kind,…", kind 0
         // highlight, 1 underline), as the reader would, and copy them into the book
         i.getStringExtra("mark")?.let { spec ->
             i.removeExtra("mark")
             Store.get(this, "sample")?.let { a ->
-                for (m in spec.split(";")) runCatching {
+                for (m in spec.split(",")) runCatching {
                     val (r, k) = m.split(":"); val (st, en) = r.split("-").map { it.trim().toInt() }
                     a.notes += Note(st, en, k.trim().toInt())
                 }
@@ -164,7 +164,11 @@ class MainActivity : Activity() {
             i.removeExtra("open")
             val n = i.getIntExtra("passage", 0); i.removeExtra("passage")
             val p = if (n > 0) Zibaldone.book(this).passages.getOrNull(n - 1) else null
-            if (p != null && !p.gone) ReaderActivity.open(this, p.read, p.start, p.end, fromBook = true) else ReaderActivity.open(this, Zibaldone.ID)
+            val book = Intent(this, ReaderActivity::class.java).putExtra(ReaderActivity.EXTRA_ID, Zibaldone.ID)
+            // A passage: opened from the book, as a tap on it does, so Back returns to the book
+            if (p != null && !p.gone) startActivities(arrayOf(book, Intent(this, ReaderActivity::class.java).putExtra(ReaderActivity.EXTRA_ID, p.read)
+                .putExtra(ReaderActivity.EXTRA_AT, p.start).putExtra(ReaderActivity.EXTRA_END, p.end).putExtra(ReaderActivity.EXTRA_FROM_BOOK, true)))
+            else startActivity(book)
             return
         }
         // For the emulator walk: a sign-in page, by site

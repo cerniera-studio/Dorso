@@ -234,7 +234,7 @@ adb shell am broadcast -a android.appwidget.action.APPWIDGET_UPDATE -n $PKG/.Nig
 size 1503 1568
 zcount() { adb shell run-as $PKG cat files/zibaldone.json 2>/dev/null | grep -o '"id"' | wc -l | tr -d ' '; }
 zgone() { adb shell run-as $PKG cat files/zibaldone.json 2>/dev/null | grep -o '"gone":true' | wc -l | tr -d ' '; }
-adb shell am start -W -n $PKG/.MainActivity --es mark "2205-2330:0;2300-2400:1;3000-3120:0" >/dev/null; sleep 4
+adb shell am start -W -n $PKG/.MainActivity --es mark "2205-2330:0,2300-2400:1,3000-3120:0" >/dev/null; sleep 4
 adb exec-out screencap -p > shot-zibaldone-shelf.png
 if [ "$(zcount)" = "2" ]; then echo "::notice::zibaldone: three marks gathered as two passages"; else echo "::error::zibaldone: wanted 2 passages, found $(zcount)"; fail=1; fi
 adb shell am start -W -n $PKG/.MainActivity --es open zibaldone >/dev/null; sleep 5

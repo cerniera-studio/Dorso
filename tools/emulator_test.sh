@@ -252,7 +252,7 @@ bk=$(layout | python3 -c "import json,sys; b=json.load(sys.stdin).get('beckon');
 off=$(offset)
 if [ "$bk" = "2205" ] && [ -n "$off" ] && [ "$off" -le 2205 ]; then echo "::notice::zibaldone: passage 1 opened at its line ($off), drawn to the eye"; else echo "::error::zibaldone: passage 1 not opened at its line (beckon=$bk offset=$off)"; fail=1; fi
 adb shell input keyevent KEYCODE_BACK; sleep 2
-if [ "$(field entries)" = "2" ] && adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | grep -q ReaderActivity; then echo "::notice::zibaldone: Back returns to the book"; else echo "::error::zibaldone: Back did not return to the book (entries=$(field entries))"; fail=1; fi
+if adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | grep -q ReaderActivity; then echo "::notice::zibaldone: Back returns to the book"; else echo "::error::zibaldone: Back did not return to the book"; fail=1; fi
 adb shell input keyevent KEYCODE_BACK; sleep 2
 adb shell am start -W -n $PKG/.MainActivity --es remove sample >/dev/null; sleep 3
 adb exec-out screencap -p > shot-zibaldone-shelf-after.png

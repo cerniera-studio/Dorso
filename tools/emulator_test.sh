@@ -242,6 +242,7 @@ for f in vetro carbonio avorio; do for sz in ${SIZES//+/ }; do
   if head -c 4 "shot-nightstand-$f-$sz.png" | grep -q PNG; then n=$((n+1)); else rm -f "shot-nightstand-$f-$sz.png"; fi
 done; done
 if [ $n -eq $((3 * $(echo "$SIZES" | tr + "\n" | wc -l))) ]; then echo "::notice::nightstand drawn at every size in 3 finishes"; else echo "::error::nightstand drawn $n: some sizes are missing"; fail=1; fi
+for sz in 72x200 72x360 96x380 130x420 128x267 177x300 248x184 340x170 260x260 430x536; do adb exec-out run-as $PKG cat files/nightstand-long-$sz.png > "shot-nightstand-long-$sz.png" 2>/dev/null; done
 adb exec-out run-as $PKG cat files/preview_nightstand.png > shot-preview-nightstand.png 2>/dev/null
 adb shell am broadcast -a android.appwidget.action.APPWIDGET_UPDATE -n $PKG/.Nightstand --eia appWidgetIds 1 >/dev/null; sleep 2
 

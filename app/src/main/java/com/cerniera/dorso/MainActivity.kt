@@ -133,6 +133,15 @@ class MainActivity : Activity() {
                     java.io.File(filesDir, "nightstand-${f.name.lowercase()}-${w.toInt()}x${h.toInt()}.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 }
             }
+            // A long title at the shapes it is hardest on, for the eye and the test (24 Dec 2026)
+            a?.copy(title = "The quiet engineering behind the longest tunnel under the Alps", byline = "By Francesca Bianchi", site = "The Athletic",
+                blocks = List(14) { _ -> a.blocks }.flatten(), progress = .34f)?.let { l ->
+                for (sz in listOf("72x200", "72x360", "96x380", "130x420", "128x267", "177x300", "248x184", "340x170", "260x260", "430x536")) {
+                    val (w, h) = sz.split("x").map { it.toFloat() }
+                    val b = Nightstand.paint(this, w, h, resources.displayMetrics.density, WidgetLook(com.cerniera.kit.Finish.AVORIO, 24f), ground, l)
+                    java.io.File(filesDir, "nightstand-long-$sz.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                }
+            }
             // The picker's preview: Carbonio at the widget's 2x3 size, on the family's one preview canvas
             // (960 px square at 2.625 px per dp, as Fold Widgets' previews), so it shows at true size beside theirs
             a?.let {

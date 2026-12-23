@@ -110,8 +110,8 @@ class Nightstand : AppWidgetProvider() {
             if (listed.isNotEmpty()) return listed.distinctBy { "${it.width.toInt()}x${it.height.toInt()}" }.take(4)
             val pw = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH); val ph = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
             val lw = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH); val lh = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
-            return listOf(SizeF(pw.coerceAtLeast(110).toFloat(), ph.coerceAtLeast(180).toFloat()),
-                SizeF(lw.coerceAtLeast(110).toFloat(), lh.coerceAtLeast(110).toFloat())).distinct()
+            return listOf(SizeF(pw.coerceAtLeast(60).toFloat(), ph.coerceAtLeast(110).toFloat()),
+                SizeF(lw.coerceAtLeast(60).toFloat(), lh.coerceAtLeast(110).toFloat())).distinct()
         }
 
         private fun draw(c: Context, m: AppWidgetManager, id: Int, a: Article?, look: WidgetLook) {
@@ -208,6 +208,9 @@ class Nightstand : AppWidgetProvider() {
                 return bmp
             }
 
+            // The cover on its side, or a single column: the book, then its words, down the middle
+            if (com.cerniera.kit.SizeClass.of(w, h) == com.cerniera.kit.SizeClass.TALL_SLIVER && h >= 170f) { surface.paint(cv); sliver(c, cv, surface, d, a); return bmp }
+
             // Too small for a book beside its words: the jacket full bleed, the time left on a band
             if (min(w, h) < 90f || (w < 150f && h < 200f)) { cover(c, cv, w, h, d, radius, k, a, surface); return bmp }
 
@@ -284,6 +287,48 @@ class Nightstand : AppWidgetProvider() {
                 }
             }
             return bmp
+        }
+
+        /**
+         * One column wide (24 Dec 2026, the family's standard): under 90 dp the jacket had been stretched to
+         * the whole height, a book five times as tall as it was wide. The book keeps its own proportions
+         * across the column; the title, the author and the time left stand beneath it, and the progress line
+         * closes the foot.
+         */
+        private fun sliver(c: Context, cv: Canvas, s: Surface, d: Float, a: Article) {
+            val S = com.cerniera.kit.Sliver
+            val pad = Grammar.inset(s.w, s.h); val w = s.w - 2 * pad; val cx = s.w / 2; val foot = s.h - pad
+            val lineY = foot - Grammar.LINE / 2
+            Grammar.line(cv, s, pad, lineY, w, a.progress, 1f)
+            // The time left: its number large enough to read at a glance where there is height, else one line
+            val time = left(a)
+            val (tmP, tm) = S.set(c, time, s.accent(cx, foot - 14f), w, 2, listOf(12f, 11.5f, 11f, 10.5f, 10f), 600)
+            val tmLead = tmP.textSize * 1.25f
+            val end = lineY - 10f - (tm.size - 1) * tmLead - Grammar.cap(tmP)      // the time's top
+            // The book, as wide as the column allows; the title is given at least its two lines beneath
+            val edge = { bw: Float -> max(2.5f, bw * .045f) }
+            val room = end - pad
+            var bw = w - edge(w); var bh = bw / .64f
+            val most = room * (if (s.h < 260f) .52f else .5f)
+            if (bh > most) { bh = most; bw = bh * .64f }
+            val by = if (s.h >= 280f) byline(a) else null
+            val byline = by?.let { S.set(c, it, s.muted(cx, s.h * .7f), w, 2, listOf(11.5f, 11f, 10.5f, 10f), 500) }
+            val byH = byline?.let { (p, l) -> l.size * p.textSize * 1.25f + 5f } ?: 0f
+            val words = room - bh - 24f - byH
+            // As large as the words fit whole, on as many lines as the height holds
+            val sizes = (if (w >= 90f) listOf(16f, 15f, 14f) else emptyList()) + listOf(13f, 12.5f, 12f, 11.5f, 11f, 10.5f)
+            val fits = sizes.firstOrNull { Grammar.fitsWhole(a.title, Grammar.paint(c, it, 0, 600), w, (words / (it * 1.2f)).toInt()) }
+            val size = fits ?: 10.5f
+            val (tp, title) = S.set(c, a.title, s.ink(cx, s.h * .6f), w, (words / (size * 1.2f)).toInt().coerceAtLeast(1), listOf(size), 600)
+            val lead = size * 1.2f
+            // What is over opens the three gaps alike
+            val gap = 12f + ((words - title.size * lead) / 3f).coerceAtLeast(0f)
+            val left = cx - (bw + edge(bw)) / 2
+            drawBook(c, cv, RectF(left, pad, left + bw, pad + bh), d, a)
+            var y = pad + bh + gap
+            for (l in title) { S.centred(cv, l, cx, y + Grammar.cap(tp), tp); y += lead }
+            byline?.let { (p, l) -> y += 5f; for (t in l) { S.centred(cv, t, cx, y + Grammar.cap(p), p); y += p.textSize * 1.25f } }
+            tm.forEachIndexed { i, t -> S.centred(cv, t, cx, end + Grammar.cap(tmP) + i * tmLead, tmP) }
         }
 
         /** Time left and where it's from, the place dropped first when there is no room. */

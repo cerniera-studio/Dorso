@@ -192,14 +192,16 @@ class Nightstand : AppWidgetProvider() {
          *    "Enthusi… Who…").
          *  - Small: the jacket, full bleed, with a band of the finish at the foot.
          */
-        fun paint(c: Context, w: Float, h: Float, density: Float, look: WidgetLook, ground: Ground, a: Article?): Bitmap {
-            val d = min(density, sqrt(1_600_000f * com.cerniera.kit.WidgetBudget.scale(c) / (w * h)))
-            val bmp = Bitmap.createBitmap(max(1, (w * d).toInt()), max(1, (h * d).toInt()), Bitmap.Config.ARGB_8888)
+        fun paint(c: Context, w: Float, full: Float, density: Float, look: WidgetLook, ground: Ground, a: Article?): Bitmap {
+            // The content keeps clear of the strip where a launcher draws a stack's dots; the finish fills the whole widget (24 Dec 2026)
+            val h = full - com.cerniera.kit.Spec.dots(w, full)
+            val d = min(density, sqrt(1_600_000f * com.cerniera.kit.WidgetBudget.scale(c) / (w * full)))
+            val bmp = Bitmap.createBitmap(max(1, (w * d).toInt()), max(1, (full * d).toInt()), Bitmap.Config.ARGB_8888)
             val cv = Canvas(bmp); cv.scale(d, d)
-            val radius = min(look.radius, min(w, h) / 2)
+            val radius = min(look.radius, min(w, full) / 2)
             val k = Grammar.scale(w, h)
             val pad = Grammar.inset(w, h, k)
-            val surface = Surface(look.finish, ground, w, h, radius, 1.1f / d)
+            val surface = Surface(look.finish, ground, w, full, radius, 1.1f / d)
 
             if (a == null) {
                 surface.paint(cv)
@@ -209,10 +211,10 @@ class Nightstand : AppWidgetProvider() {
             }
 
             // The cover on its side, or a single column: the book, then its words, down the middle
-            if (com.cerniera.kit.SizeClass.of(w, h) == com.cerniera.kit.SizeClass.TALL_SLIVER && h >= 170f) { surface.paint(cv); sliver(c, cv, surface, d, a); return bmp }
+            if (com.cerniera.kit.SizeClass.of(w, full) == com.cerniera.kit.SizeClass.TALL_SLIVER && full >= 170f) { surface.paint(cv); sliver(c, cv, com.cerniera.kit.Spec.above(surface), d, a); return bmp }
 
             // Too small for a book beside its words: the jacket full bleed, the time left on a band
-            if (min(w, h) < 90f || (w < 150f && h < 200f)) { cover(c, cv, w, h, d, radius, k, a, surface); return bmp }
+            if (min(w, full) < 90f || (w < 150f && full < 200f)) { cover(c, cv, w, full, d, radius, k, a, surface); return bmp }
 
             surface.paint(cv)
             val label = if (a.progress >= .01f) "Reading" else "Up next"

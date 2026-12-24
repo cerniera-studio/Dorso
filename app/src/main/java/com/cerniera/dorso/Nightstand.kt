@@ -275,11 +275,22 @@ class Nightstand : AppWidgetProvider() {
                     // the book took so much that the label, byline and time read "UP NE…", "Cernier…", "3 min r…"
                     val maxBw = minOf(w * .42f, (w - 2 * pad - 16f * k - 110f * k).coerceAtLeast(w * .26f))
                     if (bw > maxBw) { bw = maxBw; bh = bw / ASPECT }
+                    val by0 = byline(a)
+                    // A long title is kept whole (24 Dec 2026): the book gives up a little width, then the byline its line
+                    val labelEnd = Grammar.eyebrow(c, Canvas(), surface, label, pad, pad, w / 2, k)
+                    fun holds(part: Float, withBy: Boolean): Boolean {
+                        val cw = w - pad - (pad + bw * part + max(2.5f, bw * part * .045f) + 16f * k)
+                        val room = footTop - labelEnd - (if (by0 != null && withBy) mp.textSize * 1.6f else 0f)
+                        val t = Grammar.title(c, a.title, 0, cw, room, k, 5, largest = 28f)
+                        return Grammar.fitsWhole(a.title, t.paint, cw, t.lines.size)
+                    }
+                    val (part, withBy) = listOf(1f to true, .92f to true, .84f to true, .92f to false, .84f to false, .76f to false).firstOrNull { holds(it.first, it.second) } ?: (1f to true)
+                    bw *= part; bh *= part
                     val book = RectF(pad, (h - bh) / 2, pad + bw, (h + bh) / 2)
                     drawBook(c, cv, book, d, a)
                     val x = book.right + max(2.5f, bw * .045f) + 16f * k; val colW = w - x - pad
                     val y = Grammar.eyebrow(c, cv, surface, label, x, pad, colW, k)
-                    val by = byline(a)
+                    val by = by0.takeIf { withBy }
                     val bp = Grammar.meta(c, k, surface.muted(x + colW / 2, h / 2))
                     val byH = if (by != null) bp.textSize * 1.6f else 0f
                     // The title grows to fill the column between the label and the foot

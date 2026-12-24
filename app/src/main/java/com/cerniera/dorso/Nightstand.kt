@@ -16,7 +16,6 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Bundle
 import android.text.TextPaint
-import android.text.TextUtils
 import android.util.SizeF
 import android.widget.RemoteViews
 import com.cerniera.kit.Backdrop
@@ -134,6 +133,7 @@ class Nightstand : AppWidgetProvider() {
                 rv.setImageViewBitmap(R.id.face, pic)
                 rv.setContentDescription(R.id.face, a?.let { "${it.title}. ${left(it)}" } ?: "Dorso. Share a long read to begin.")
                 rv.setOnClickPendingIntent(R.id.root, open(c, a, id, i, s))
+                com.cerniera.kit.Cornice.hang(c, rv, id, s, "Dorso", com.cerniera.kit.Cornice.part("face", pic, pic.width / s.width, com.cerniera.kit.CorniceRules.Fit.CENTER))
                 map[s] = rv
             }
             return if (map.size == 1) map.values.first() else RemoteViews(map)
@@ -195,7 +195,8 @@ class Nightstand : AppWidgetProvider() {
         fun paint(c: Context, w: Float, h: Float, density: Float, look: WidgetLook, ground: Ground, a: Article?): Bitmap {
             val d = min(density, sqrt(1_600_000f * com.cerniera.kit.WidgetBudget.scale(c) / (w * h)))
             val bmp = Bitmap.createBitmap(max(1, (w * d).toInt()), max(1, (h * d).toInt()), Bitmap.Config.ARGB_8888)
-            val cv = Canvas(bmp); cv.scale(d, d)
+            // Notes where each word lands, for Collaudo (Cornice)
+            val cv = com.cerniera.kit.Cornice.canvas(bmp); cv.scale(d, d)
             val radius = min(look.radius, min(w, h) / 2)
             val k = Grammar.scale(w, h)
             val pad = Grammar.inset(w, h, k)
@@ -374,7 +375,7 @@ class Nightstand : AppWidgetProvider() {
          */
         private fun jacketAt(c: Context, b: Bitmap, a: Article) {
             val vw = max(b.width, (220f * c.resources.displayMetrics.density).roundToInt()); val vh = (vw.toFloat() * b.height / b.width).roundToInt()
-            Jacket.draw(Canvas(b).apply { scale(b.width.toFloat() / vw, b.height.toFloat() / vh) }, vw, vh, a, c)
+            Jacket.draw(com.cerniera.kit.Cornice.canvas(b).apply { scale(b.width.toFloat() / vw, b.height.toFloat() / vh) }, vw, vh, a, c)
         }
 
         private fun drawBook(c: Context, cv: Canvas, r: RectF, d: Float, a: Article) {
@@ -421,7 +422,7 @@ class Nightstand : AppWidgetProvider() {
             val pad = 10f * k
             val m = ink(c, 11.5f * k, surface.ink(w / 2, h - band / 2), 600)
             val y = h - band
-            cv.drawText(TextUtils.ellipsize(left(a), m, w - 2 * pad, TextUtils.TruncateAt.END).toString(), pad, y + band * .42f + capTop(m) / 2, m)
+            cv.drawText(Grammar.fit(left(a), m, w - 2 * pad), pad, y + band * .42f + capTop(m) / 2, m)
             Grammar.line(cv, surface, pad, h - band * .22f, w - 2 * pad, a.progress, k * .85f)
         }
     }

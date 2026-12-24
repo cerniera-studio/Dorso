@@ -5,11 +5,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -56,12 +59,20 @@ class ReaderActivity : Activity() {
     private val onLayout = androidx.core.util.Consumer<WindowLayoutInfo> { info -> posture(info) }
     private val hideTrim = Runnable { showTrim(false) }
 
+    private var backCallback: OnBackInvokedCallback? = null
+
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         if (Crash.show(this, "Dorso")) return
         Stock.load(this); Stock.apply(this)
         window.setDecorFitsSystemWindows(false)
-        window.statusBarColor = 0; window.navigationBarColor = 0
+        @Suppress("DEPRECATION")      // Android 15 and later leave the bars clear by themselves; 12 to 14 need telling
+        run { window.statusBarColor = 0; window.navigationBarColor = 0 }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            backCallback = OnBackInvokedCallback { back() }.also {
+                onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, it)
+            }
+        }
         val id = intent.getStringExtra(EXTRA_ID)
         val a = if (id == Zibaldone.ID) Zibaldone.book(this).also { book = it; bookStamp = Zibaldone.stamp(this) }.article
             else id?.let { Store.get(this, it) } ?: run { finish(); return }
@@ -147,7 +158,7 @@ class ReaderActivity : Activity() {
         }
         setContentView(root)
         // For the emulator walk: photograph the back swing (debug builds only)
-        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+        if (BuildConfig.DEBUG) {
             frames = object : android.content.BroadcastReceiver() {
                 override fun onReceive(c: Context, i: Intent) { reader.swingFrames(filesDir) }
             }
@@ -183,6 +194,10 @@ class ReaderActivity : Activity() {
     private var frames: android.content.BroadcastReceiver? = null
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            backCallback?.let { runCatching { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) } }
+            backCallback = null
+        }
         frames?.let { runCatching { unregisterReceiver(it) } }
         if (::paper.isInitialized) paper.release()
         super.onDestroy()
@@ -373,6 +388,7 @@ class ReaderActivity : Activity() {
             Thread {
                 val got = runCatching { Lookup.define(selected) }
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     sh.body.removeView(wait)
                     val entry = got.getOrNull()
                     if (entry == null) {

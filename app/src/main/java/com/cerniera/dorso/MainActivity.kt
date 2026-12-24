@@ -45,8 +45,8 @@ class MainActivity : Activity() {
         super.onCreate(saved)
         if (Crash.show(this, "Dorso")) return
         Kit.follow(this)
-        // For the emulator walks: the first-time guide would sit over the page they turn
-        if (intent?.getBooleanExtra("noguide", false) == true) getSharedPreferences("dorso", MODE_PRIVATE).edit().putBoolean("guided", true).commit()
+        // For the emulator walks (debug builds only): the first-time guide would sit over the page they turn
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra("noguide", false) == true) getSharedPreferences("dorso", MODE_PRIVATE).edit().putBoolean("guided", true).commit()
         window.statusBarColor = Kit.GROUND; window.navigationBarColor = Kit.GROUND
         window.decorView.setBackgroundColor(Kit.GROUND)
 
@@ -113,7 +113,11 @@ class MainActivity : Activity() {
         }
         Nightstand.seatFrom(this, i)
         // Momento's note in Fold Widgets ("Carry on · …"): open that read at your page
-        i.getStringExtra("read")?.let { id -> i.removeExtra("read"); if (Store.get(this, id) != null) { ReaderActivity.open(this, id); return } }
+        i.getStringExtra("read")?.let { id -> i.removeExtra("read"); if (VALID_ID.matches(id) && Store.get(this, id) != null) { ReaderActivity.open(this, id); return } }
+        // Everything below is for the emulator walks: in the Play build no other app can reach it
+        if (!BuildConfig.DEBUG) return
+        // Every jacket in contact sheets, for the eye: a short title by day, a long one by night, and one with no author
+        if (i.getStringExtra("jackets") != null) { i.removeExtra("jackets"); jacketSheets() }
         // For the emulator walk: draw the nightstand at each of a matrix of sizes (dp) in several
         // finishes over a wallpaper-like ground, into files/nightstand-<finish>-<w>x<h>.png
         i.getStringExtra("nightstand")?.let { spec ->
@@ -241,26 +245,29 @@ class MainActivity : Activity() {
         if (busy) return
         busy = true
         say("Fetching the page…")
-        Thread {
-            val r = Fetch.article(this, url)
+        val app = applicationContext
+        fetcher.execute {
+            val r = Fetch.article(app, url)
             // A second fetch replaces the preview, keeping its place on the shelf
             val got = r.article?.let { a -> if (had != null) a.copy(id = had.id, savedAt = had.savedAt) else a }
             val worse = got != null && had != null && r.teaser && had.words >= got.words
             // Tavole: the pictures come with the read, fetched once as plates into its own folder
             val withPlates = if (got != null && !worse && got.blocks.any { it.kind == Block.PLATE }) {
-                main.post { say("Fetching the pictures…") }
-                Plates.fetch(this, got, url)
+                main.post { if (here) say("Fetching the pictures…") }
+                Plates.fetch(app, got, url)
             } else got
             main.post {
                 busy = false
                 val a = r.article
-                if (a == null || withPlates == null) { say(r.problem ?: "Couldn't read that page."); return@post }
+                if (a == null || withPlates == null) { if (here) say(r.problem ?: "Couldn't read that page."); return@post }
                 val kept = withPlates
-                if (worse) { say(teaserNote(url, had!!.words)); return@post }
-                Store.put(this, kept)
+                if (worse) { if (here) say(teaserNote(url, had!!.words)); return@post }
+                // Kept even if you've left the shelf meanwhile: a shared read is never lost
+                Store.put(app, kept)
                 // A read shared again: what Zibaldone kept from it goes back onto its pages
-                val back = runCatching { Zibaldone.welcomeBack(this, kept) }.getOrDefault(0)
-                Nightstand.refresh(this)
+                val back = runCatching { Zibaldone.welcomeBack(app, kept) }.getOrDefault(0)
+                Nightstand.refresh(app)
+                if (!here) return@post
                 say(when {
                     r.teaser -> teaserNote(url, a.words)
                     back > 0 -> "Saved: ${a.title}. Its $back passage${if (back == 1) "" else "s"} from Zibaldone ${if (back == 1) "is" else "are"} back on its pages."
@@ -269,7 +276,34 @@ class MainActivity : Activity() {
                 fill()
                 if (!r.teaser) ReaderActivity.open(this, kept.id)
             }
-        }.start()
+        }
+    }
+
+    /** One fetch at a time. A fetch under way when the shelf closes is let finish, so its read is kept. */
+    private val fetcher = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val here get() = !isFinishing && !isDestroyed
+
+    override fun onDestroy() { fetcher.shutdown(); super.onDestroy() }
+
+    /** The jackets side by side (emulator walk), into files/jackets-<which>.png. */
+    private fun jacketSheets() {
+        val a = Store.all(this).firstOrNull { it.url == SAMPLE_URL } ?: return
+        val long = a.copy(title = "The quiet engineering behind the longest tunnel under the Alps", byline = "By Francesca Bianchi", site = "The Athletic", progress = .4f)
+        val bare = a.copy(title = "On rain", byline = "", site = "", progress = 0f)
+        val was = Kit.dark
+        for ((name, read, night) in listOf(Triple("day", a, false), Triple("long", long, true), Triple("bare", bare, false))) {
+            Kit.dark = night
+            val w = 720; val h = 1680; val k = .5f; val cols = 6; val rows = (Jacket.names.size + cols - 1) / cols
+            val b = Bitmap.createBitmap((w * k * cols).toInt(), (h * k * rows).toInt(), Bitmap.Config.ARGB_8888)
+            val one = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val c = Canvas(b).apply { scale(k, k) }
+            for (s in Jacket.names.indices) {
+                Jacket.draw(Canvas(one), w, h, read, this, s)
+                c.drawBitmap(one, (s % cols) * w.toFloat(), (s / cols) * h.toFloat(), Paint(Paint.FILTER_BITMAP_FLAG))
+            }
+            java.io.File(filesDir, "jackets-$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        Kit.dark = was
     }
 
     private fun teaserNote(url: String, words: Int): String {
@@ -374,6 +408,8 @@ class MainActivity : Activity() {
 
     companion object {
         const val SAMPLE_URL = "dorso://sample"
+        /** What a read's id may look like: it names a file, and can arrive from another app. */
+        private val VALID_ID = Regex("^[A-Za-z0-9_-]{1,64}$")
         /** The sample's edition: a higher number replaces the copy on the shelf (2: with plates). */
         const val SAMPLE_V = 2
         val DOCTRINE_NOTES = listOf(

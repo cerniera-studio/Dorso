@@ -4,7 +4,8 @@
     <!-- Fetching the pages you share to it; nothing else goes out -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Who may read the read you're partway through: the family's apps (Momento in Fold Widgets) -->
+    <!-- Who may read the read you're partway through: the family's apps (Momento in Fold Widgets).
+         "normal", not "signature": every Cerniera app has a key of its own, so "signature" would shut Momento out -->
     <permission
         android:name="com.cerniera.dorso.permission.READING"
         android:label="See the read you're partway through in Dorso"
@@ -19,6 +20,9 @@
     <application
         android:name=".DorsoApp"
         android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:usesCleartextTraffic="false"
+        android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"

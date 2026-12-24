@@ -1,6 +1,8 @@
 package com.cerniera.dorso
 
 import android.content.Context
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
@@ -65,26 +67,48 @@ object Fetch {
         return Result(a, null, teaser = a.words < 350)
     }
 
+    private const val MAX_HTML_BYTES = 5 * 1024 * 1024
+    private val ALLOWED_SCHEMES = setOf("http", "https")
+
+    private fun readBounded(stream: InputStream, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val n = stream.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > maxBytes) error("the page is too large to read")
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
     private fun download(start: String): Pair<String, String> {
         var url = start
         repeat(6) {
-            val c = (URL(url).openConnection() as HttpURLConnection).apply {
+            val parsed = URL(url)
+            require(parsed.protocol.lowercase() in ALLOWED_SCHEMES) { "unsupported link" }
+            val c = (parsed.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = 12_000; readTimeout = 20_000
                 setRequestProperty("User-Agent", UA)
                 setRequestProperty("Accept", "text/html,application/xhtml+xml")
                 setRequestProperty("Accept-Language", "en-GB,en;q=0.9")
             }
-            val code = c.responseCode
-            if (code in 300..399) {
-                val loc = c.getHeaderField("Location") ?: error("redirect with no address")
-                url = URL(URL(url), loc).toString(); c.disconnect(); return@repeat
+            try {
+                val code = c.responseCode
+                if (code in 300..399) {
+                    val loc = c.getHeaderField("Location") ?: error("redirect with no address")
+                    url = URL(parsed, loc).toString(); return@repeat
+                }
+                if (code >= 400) throw Refused(code)
+                val cs = c.contentType?.substringAfter("charset=", "")?.substringBefore(';')?.trim()?.ifBlank { null } ?: "UTF-8"
+                val body = c.inputStream.use { readBounded(it, MAX_HTML_BYTES) }.toString(runCatching { charset(cs) }.getOrDefault(Charsets.UTF_8))
+                return url to body
+            } finally {
+                c.disconnect()
             }
-            if (code >= 400) { c.disconnect(); throw Refused(code) }
-            val cs = c.contentType?.substringAfter("charset=", "")?.substringBefore(';')?.trim()?.ifBlank { null } ?: "UTF-8"
-            val body = c.inputStream.use { it.readBytes() }.toString(runCatching { charset(cs) }.getOrDefault(Charsets.UTF_8))
-            c.disconnect()
-            return url to body
         }
         error("too many redirects")
     }

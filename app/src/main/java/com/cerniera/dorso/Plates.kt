@@ -3,7 +3,9 @@ package com.cerniera.dorso
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import org.jsoup.nodes.Element
@@ -85,29 +87,61 @@ object Plates {
         return a.copy(blocks = blocks)
     }
 
-    private fun keep(url: String, referer: String, out: File): Boolean {
-        val c = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 12_000; readTimeout = 20_000
-            setRequestProperty("User-Agent", Fetch.UA)
-            setRequestProperty("Accept", "image/avif,image/webp,image/jpeg,image/png,image/*;q=0.8")
-            setRequestProperty("Referer", referer)
+    private const val MAX_IMAGE_BYTES = 15 * 1024 * 1024
+    private val ALLOWED_SCHEMES = setOf("http", "https")
+
+    private fun readBounded(stream: InputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val n = stream.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > maxBytes) return null
+            out.write(buf, 0, n)
         }
-        try {
-            if (c.responseCode >= 400) return false
-            val bytes = c.inputStream.use { it.readBytes() }
-            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
-            if (o.outWidth <= 0 || minOf(o.outWidth, o.outHeight) < LEAST_PX) return false
-            // Banners and rules: far wider than tall
-            if (o.outWidth > o.outHeight * 5 || o.outHeight > o.outWidth * 5) return false
-            var sample = 1
-            while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= KEEP_PX) sample *= 2
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return false
-            val k = KEEP_PX.toFloat() / maxOf(bmp.width, bmp.height)
-            val fit = if (k < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt(), (bmp.height * k).toInt(), true) else bmp
-            out.outputStream().use { fit.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-            return true
-        } finally { c.disconnect() }
+        return out.toByteArray()
+    }
+
+    private fun keep(startUrl: String, referer: String, out: File): Boolean {
+        var current = startUrl
+        repeat(5) {
+            val parsed = runCatching { URL(current) }.getOrNull() ?: return false
+            if (parsed.protocol.lowercase() !in ALLOWED_SCHEMES) return false
+            val c = (parsed.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 12_000; readTimeout = 20_000
+                setRequestProperty("User-Agent", Fetch.UA)
+                setRequestProperty("Accept", "image/avif,image/webp,image/jpeg,image/png,image/*;q=0.8")
+                setRequestProperty("Referer", referer)
+            }
+            try {
+                val code = c.responseCode
+                if (code in 300..399) {
+                    val loc = c.getHeaderField("Location") ?: return false
+                    current = runCatching { URL(parsed, loc).toString() }.getOrNull() ?: return false
+                    return@repeat
+                }
+                if (code >= 400) return false
+                val bytes = c.inputStream.use { readBounded(it, MAX_IMAGE_BYTES) } ?: return false
+                val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+                if (o.outWidth <= 0 || minOf(o.outWidth, o.outHeight) < LEAST_PX) return false
+                // Banners and rules: far wider than tall
+                if (o.outWidth > o.outHeight * 5 || o.outHeight > o.outWidth * 5) return false
+                var sample = 1
+                while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= KEEP_PX) sample *= 2
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return false
+                val k = KEEP_PX.toFloat() / maxOf(bmp.width, bmp.height)
+                val fit = if (k < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt(), (bmp.height * k).toInt(), true) else bmp
+                out.outputStream().use { fit.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                if (fit !== bmp) fit.recycle()
+                bmp.recycle()
+                return true
+            } finally { c.disconnect() }
+        }
+        return false
     }
 
     /** Decodes a kept plate to fit within [w]×[h] px (never larger than the file). */

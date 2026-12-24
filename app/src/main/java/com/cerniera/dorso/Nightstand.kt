@@ -232,7 +232,9 @@ class Nightstand : AppWidgetProvider() {
                     // The book first, as wide as the column (less its page edges); the title then takes the
                     // room beneath, at the largest size that fits in up to four lines
                     val edge = { bw: Float -> max(2.5f, bw * .045f) }
-                    val minTitle = Grammar.title(c, a.title, 0, colW, 4 * 14.5f * k * Grammar.LEAD, k, 4, largest = 24f)
+                    // Three lines' room for the title, a fourth only for one that needs it to stand whole
+                    val minTitle = (3..4).map { n -> Grammar.title(c, a.title, 0, colW, n * 14.5f * k * Grammar.LEAD, k, n, largest = 24f) }
+                        .let { l -> l.firstOrNull { Grammar.fitsWhole(a.title, it.paint, colW, it.lines.size) } ?: l.last() }
                     var bw = colW - edge(colW); var bh = bw / ASPECT
                     val maxBh = footTop - top - Grammar.GAP * k - minTitle.height - Grammar.GAP * k
                     if (bh > maxBh) { bh = maxBh; bw = bh * ASPECT }

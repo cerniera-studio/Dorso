@@ -3,7 +3,7 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:minWidth="100dp"
     android:minHeight="170dp"
-    android:minResizeWidth="80dp"
+    android:minResizeWidth="72dp"
     android:minResizeHeight="130dp"
     android:targetCellWidth="2"
     android:targetCellHeight="3"

@@ -110,8 +110,8 @@ class Nightstand : AppWidgetProvider() {
             if (listed.isNotEmpty()) return listed.distinctBy { "${it.width.toInt()}x${it.height.toInt()}" }.take(4)
             val pw = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH); val ph = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
             val lw = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH); val lh = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
-            return listOf(SizeF(pw.coerceAtLeast(110).toFloat(), ph.coerceAtLeast(180).toFloat()),
-                SizeF(lw.coerceAtLeast(110).toFloat(), lh.coerceAtLeast(110).toFloat())).distinct()
+            return listOf(SizeF(pw.coerceAtLeast(60).toFloat(), ph.coerceAtLeast(110).toFloat()),
+                SizeF(lw.coerceAtLeast(60).toFloat(), lh.coerceAtLeast(110).toFloat())).distinct()
         }
 
         private fun draw(c: Context, m: AppWidgetManager, id: Int, a: Article?, look: WidgetLook) {
@@ -208,6 +208,9 @@ class Nightstand : AppWidgetProvider() {
                 return bmp
             }
 
+            // The cover on its side, or a single column: the book, then its words, down the middle
+            if (com.cerniera.kit.SizeClass.of(w, h) == com.cerniera.kit.SizeClass.TALL_SLIVER && h >= 170f) { surface.paint(cv); sliver(c, cv, surface, d, a); return bmp }
+
             // Too small for a book beside its words: the jacket full bleed, the time left on a band
             if (min(w, h) < 90f || (w < 150f && h < 200f)) { cover(c, cv, w, h, d, radius, k, a, surface); return bmp }
 
@@ -229,7 +232,9 @@ class Nightstand : AppWidgetProvider() {
                     // The book first, as wide as the column (less its page edges); the title then takes the
                     // room beneath, at the largest size that fits in up to four lines
                     val edge = { bw: Float -> max(2.5f, bw * .045f) }
-                    val minTitle = Grammar.title(c, a.title, 0, colW, 3 * 14.5f * k * Grammar.LEAD, k, 3, largest = 14.5f)
+                    // Three lines' room for the title, a fourth only for one that needs it to stand whole
+                    val minTitle = (3..4).map { n -> Grammar.title(c, a.title, 0, colW, n * 14.5f * k * Grammar.LEAD, k, n, largest = 24f) }
+                        .let { l -> l.firstOrNull { Grammar.fitsWhole(a.title, it.paint, colW, it.lines.size) } ?: l.last() }
                     var bw = colW - edge(colW); var bh = bw / ASPECT
                     val maxBh = footTop - top - Grammar.GAP * k - minTitle.height - Grammar.GAP * k
                     if (bh > maxBh) { bh = maxBh; bw = bh * ASPECT }
@@ -237,7 +242,7 @@ class Nightstand : AppWidgetProvider() {
                     val t = Grammar.title(c, a.title, surface.ink(w / 2, h * .8f), colW, room, k, 4, largest = 32f)
                     // Whatever is still left is shared: above the book and between book and title
                     val spare = (room - t.height).coerceAtLeast(0f)
-                    val bookTop = top + spare / 2
+                    val bookTop = top + spare / 2  // (24 Dec 2026: a short title is now given its room before the book takes the rest)
                     drawBook(c, cv, RectF(pad + (colW - bw - edge(bw)) / 2, bookTop, pad + (colW - bw - edge(bw)) / 2 + bw, bookTop + bh), d, a)
                     t.draw(cv, pad, footTop - t.height)
                     metaLine(cv, meta, mp, pad, metaBase, colW)
@@ -286,6 +291,70 @@ class Nightstand : AppWidgetProvider() {
             return bmp
         }
 
+        /**
+         * One column wide (24 Dec 2026, the family's standard): under 90 dp the jacket had been stretched to
+         * the whole height, a book five times as tall as it was wide. The book keeps its own proportions
+         * across the column, the title and the author beneath it; then, a hairline below, what is left of it,
+         * how far in you are and where it came from, as many as there is height for; and the progress line
+         * closes the foot. Whatever height is over opens every gap alike.
+         */
+        private fun sliver(c: Context, cv: Canvas, s: Surface, d: Float, a: Article) {
+            val S = com.cerniera.kit.Sliver
+            val pad = Grammar.inset(s.w, s.h); val w = s.w - 2 * pad; val cx = s.w / 2
+            val lineY = s.h - pad - Grammar.LINE / 2
+            Grammar.line(cv, s, pad, lineY, w, a.progress, 1f)
+            val room = lineY - Grammar.LINE / 2 - pad
+            // The facts, in the order they matter
+            val m = (a.minutes * (1f - a.progress)).roundToInt().coerceAtLeast(1)
+            val by = byline(a)
+            val facts = listOfNotNull(
+                if (a.progress >= .99f) "Left" to "Finished" else (if (a.progress < .01f) "Length" else "Left") to "$m min",
+                ("Read" to "${(a.progress * 100).roundToInt()}%").takeIf { a.progress >= .01f && a.progress < .99f },
+                a.site.takeIf { it.isNotBlank() && !it.equals(by, true) && S.line(c, it, 0, w, listOf(10f), 600) != null }?.let { "From" to it })
+            // The book as wide as the column, and no more than half the height
+            val edge = { bw: Float -> max(2.5f, bw * .045f) }
+            var bw = w - edge(w); var bh = bw / .64f
+            val byline = by?.takeIf { s.h >= 280f }?.let { S.set(c, it, s.muted(cx, s.h * .6f), w, 2, listOf(12f, 11.5f, 11f, 10.5f, 10f), 500) }
+            val byH = byline?.let { (p, l) -> 7f + (l.size - 1) * p.textSize * 1.25f + Grammar.cap(p) } ?: 0f
+            val sizes = (if (w >= 90f) listOf(18f, 17f, 16f, 15f, 14f) else emptyList()) + listOf(13f, 12.5f, 12f, 11.5f, 11f, 10.5f) + (if (w < 70f) listOf(10f, 9.5f) else emptyList())
+            fun factsH(n: Int) = if (n == 0) 0f else 12f + 12f + n * S.STAT + (n - 1) * 11f
+            // As many facts as leave the title whole; the title at the largest size that then stands
+            var n = if (s.h < 230f) 0 else facts.size; var size = 0f
+            // With no height for facts the time left stands alone above the line
+            val alone = if (n == 0) S.set(c, left(a), s.accent(cx, lineY - 14f), w, 2, listOf(12f, 11.5f, 11f, 10.5f, 10f), 600) else null
+            val aloneH = alone?.let { (p, l) -> 11f + (l.size - 1) * p.textSize * 1.25f + Grammar.cap(p) } ?: 0f
+            fun words() = room - bh - 13f - byH - factsH(n) - aloneH - 12f
+            fun most(z: Float) = (words() / (z * 1.2f)).toInt()
+            // The book gives up a little of its height before a word of the title, or a fact, is lost
+            var part = .5f
+            while (true) {
+                bw = w - edge(w); bh = bw / .64f
+                if (bh > room * part) { bh = room * part; bw = bh * .64f }
+                size = sizes.firstOrNull { most(it) >= 1 && Grammar.fitsWhole(a.title, Grammar.paint(c, it, 0, 600), w, most(it)) } ?: 0f
+                if (size > 0f) break
+                if (part > .36f) { part -= .04f; continue }
+                if (n <= 1) break
+                n--; part = .5f
+            }
+            if (size == 0f) size = sizes.last()
+            val (tp, title) = S.set(c, a.title, s.ink(cx, s.h * .6f), w, most(size).coerceAtLeast(1), listOf(size), 600)
+            val lead = size * 1.2f; val titleH = (title.size - 1) * lead + Grammar.cap(tp)
+            val used = bh + 13f + titleH + byH + factsH(n) + aloneH + 12f
+            val gaps = if (n > 0) n + 3 else 2
+            val more = ((room - used) / gaps).coerceAtLeast(0f)
+            val at = cx - (bw + edge(bw)) / 2
+            drawBook(c, cv, RectF(at, pad, at + bw, pad + bh), d, a)
+            var y = pad + bh + 13f + more + Grammar.cap(tp)
+            title.forEachIndexed { i, l -> S.centred(cv, l, cx, y + i * lead, tp) }
+            y += (title.size - 1) * lead
+            byline?.let { (p, l) -> y += 7f + Grammar.cap(p); l.forEachIndexed { i, t -> S.centred(cv, t, cx, y + i * p.textSize * 1.25f, p) }; y += (l.size - 1) * p.textSize * 1.25f }
+            alone?.let { (p, l) -> val end = s.h - pad - Grammar.LINE - 11f; l.forEachIndexed { i, t -> S.centred(cv, t, cx, end - (l.size - 1 - i) * p.textSize * 1.25f, p) } }
+            if (n > 0) {
+                y += 12f + more; S.rule(cv, s, pad, y); y += 12f + more
+                facts.take(n).forEach { (k, v) -> S.stat(c, cv, s, k, v, cx, y, w); y += S.STAT + 11f + more }
+            }
+        }
+
         /** Time left and where it's from, the place dropped first when there is no room. */
         private fun metaLine(cv: Canvas, parts: List<String>, p: TextPaint, x: Float, baseline: Float, width: Float) {
             var s = parts.joinToString("  ·  ")
@@ -299,6 +368,15 @@ class Nightstand : AppWidgetProvider() {
          * the spine), a soft shadow under it, a sliver of page edges at the fore-edge, the hinge, and
          * a little light across the board. Shadows here are on the object, never on type.
          */
+        /**
+         * The jacket laid out as the cover it is, no narrower than 220 dp, and drawn down to this size
+         * (24 Dec 2026): its gaps are in dp, and on a book 60 dp wide they had pushed the title into the band.
+         */
+        private fun jacketAt(c: Context, b: Bitmap, a: Article) {
+            val vw = max(b.width, (220f * c.resources.displayMetrics.density).roundToInt()); val vh = (vw.toFloat() * b.height / b.width).roundToInt()
+            Jacket.draw(Canvas(b).apply { scale(b.width.toFloat() / vw, b.height.toFloat() / vh) }, vw, vh, a, c)
+        }
+
         private fun drawBook(c: Context, cv: Canvas, r: RectF, d: Float, a: Article) {
             val edge = max(2.5f, r.width() * .045f)
             val rad = max(2f, r.width() * .04f)
@@ -312,7 +390,7 @@ class Nightstand : AppWidgetProvider() {
             while (x < r.right + edge - .3f) { cv.drawLine(x, r.top + edge * 1.2f, x, r.bottom - edge * 1.2f, p); x += .75f }
             val pw = (r.width() * d).roundToInt().coerceAtLeast(1); val ph = (r.height() * d).roundToInt().coerceAtLeast(1)
             val jacket = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
-            Jacket.draw(Canvas(jacket), pw, ph, a, c)
+            jacketAt(c, jacket, a)
             cv.save()
             cv.clipPath(Path().apply { addRoundRect(r, floatArrayOf(rad * .4f, rad * .4f, rad, rad, rad, rad, rad * .4f, rad * .4f), Path.Direction.CW) })
             cv.drawBitmap(jacket, null, r, Paint(Paint.FILTER_BITMAP_FLAG))
@@ -337,7 +415,7 @@ class Nightstand : AppWidgetProvider() {
             cv.save(); cv.clipPath(shape); cv.clipRect(0f, 0f, w, h - band)
             val pw = (w * d).roundToInt().coerceAtLeast(1); val ph = ((h - band) * d).roundToInt().coerceAtLeast(1)
             val jacket = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
-            Jacket.draw(Canvas(jacket), pw, ph, a, c)
+            jacketAt(c, jacket, a)
             cv.drawBitmap(jacket, null, RectF(0f, 0f, w, h - band), Paint(Paint.FILTER_BITMAP_FLAG))
             cv.restore()
             val pad = 10f * k

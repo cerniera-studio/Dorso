@@ -135,12 +135,12 @@ object Jacket {
     }
 
     private fun block(c: Canvas, s: String, p: TextPaint, x: Float, y: Float, col: Int, lines: Int, spacing: Float): Float {
-        val l = StaticLayout.Builder.obtain(s, 0, s.length, p, col)
+        val l = com.cerniera.kit.Cornice.laid(StaticLayout.Builder.obtain(s, 0, s.length, p, col)
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
             .setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED)
             .setLineSpacing(0f, spacing)
             .setMaxLines(lines).setEllipsize(android.text.TextUtils.TruncateAt.END)
-            .setIncludePad(false).build()
+            .setIncludePad(false).build(), s)
         c.save(); c.translate(x, y); l.draw(c); c.restore()
         return y + l.height
     }
@@ -219,9 +219,9 @@ object Jacket {
     private fun set(c: Canvas, s: String, p: TextPaint, x: Float, y: Float, col: Int, lines: Int, spacing: Float,
                     align: Layout.Alignment = Layout.Alignment.ALIGN_CENTER): Float {
         if (s.isBlank()) return y
-        val l = StaticLayout.Builder.obtain(s, 0, s.length, p, col).setAlignment(align)
+        val l = com.cerniera.kit.Cornice.laid(StaticLayout.Builder.obtain(s, 0, s.length, p, col).setAlignment(align)
             .setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED).setLineSpacing(0f, spacing)
-            .setMaxLines(lines).setEllipsize(android.text.TextUtils.TruncateAt.END).setIncludePad(false).build()
+            .setMaxLines(lines).setEllipsize(android.text.TextUtils.TruncateAt.END).setIncludePad(false).build(), s)
         c.save(); c.translate(x, y); l.draw(c); c.restore()
         return y + l.height
     }
@@ -244,9 +244,9 @@ object Jacket {
         set(c, a.site.uppercase().ifBlank { "DORSO" }, site, margin, top * .42f, col, 1, 1f)
         val title = paint(ctx, Kit.sans(ctx, 500), ink, .02f)
         title.textSize = fit(a.title, title, col, w * .085f, w * .05f, 4)
-        val tl = StaticLayout.Builder.obtain(a.title, 0, a.title.length, title, col).setAlignment(Layout.Alignment.ALIGN_CENTER)
+        val tl = com.cerniera.kit.Cornice.laid(StaticLayout.Builder.obtain(a.title, 0, a.title.length, title, col).setAlignment(Layout.Alignment.ALIGN_CENTER)
             .setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED).setLineSpacing(0f, 1.12f).setMaxLines(4)
-            .setEllipsize(android.text.TextUtils.TruncateAt.END).setIncludePad(false).build()
+            .setEllipsize(android.text.TextUtils.TruncateAt.END).setIncludePad(false).build(), a.title)
         val by = author(a)
         val byP = paint(ctx, Kit.sans(ctx, 400), withAlpha(ink and 0xFFFFFF, .8f), .2f).apply { textSize = w * .034f }
         val blockH = tl.height + (if (by.isNotEmpty()) 30 * dp + byP.textSize else 0f)
@@ -339,16 +339,16 @@ object Jacket {
         val m = w * .17f; val col = (w - m - w * .12f).toInt()
         val title = paint(ctx, Kit.display(ctx), 0xFFE6C987.toInt(), .1f)
         title.textSize = fit(a.title.uppercase(), title, col, w * .078f, w * .05f, 5)
-        val tl = StaticLayout.Builder.obtain(a.title.uppercase(), 0, a.title.uppercase().length, title, col).setAlignment(Layout.Alignment.ALIGN_CENTER)
+        val tl = com.cerniera.kit.Cornice.laid(StaticLayout.Builder.obtain(a.title.uppercase(), 0, a.title.uppercase().length, title, col).setAlignment(Layout.Alignment.ALIGN_CENTER)
             .setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED).setLineSpacing(0f, 1.25f).setMaxLines(5)
-            .setEllipsize(android.text.TextUtils.TruncateAt.END).setIncludePad(false).build()
+            .setEllipsize(android.text.TextUtils.TruncateAt.END).setIncludePad(false).build(), a.title.uppercase())
         val ty = h * .36f - tl.height / 2f
         gilt(title, ty, ty + tl.height)
         // The stamp sits slightly into the cloth: a dark edge above, then the gold
         val shadow = TextPaint(title).apply { shader = null; color = withAlpha(0x000000, .45f) }
-        val sl = StaticLayout.Builder.obtain(a.title.uppercase(), 0, a.title.uppercase().length, shadow, col).setAlignment(Layout.Alignment.ALIGN_CENTER)
+        val sl = com.cerniera.kit.Cornice.laid(StaticLayout.Builder.obtain(a.title.uppercase(), 0, a.title.uppercase().length, shadow, col).setAlignment(Layout.Alignment.ALIGN_CENTER)
             .setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED).setLineSpacing(0f, 1.25f).setMaxLines(5)
-            .setEllipsize(android.text.TextUtils.TruncateAt.END).setIncludePad(false).build()
+            .setEllipsize(android.text.TextUtils.TruncateAt.END).setIncludePad(false).build(), a.title.uppercase())
         val lx = w * .055f + (w - w * .055f - col) / 2f
         c.save(); c.translate(lx, ty - 1.2f * dp); sl.draw(c); c.restore()
         c.save(); c.translate(lx, ty); tl.draw(c); c.restore()
@@ -408,9 +408,9 @@ object Jacket {
         val col = (lw - 34 * dp).toInt()
         val t = paint(ctx, Kit.display(ctx), 0xFF221C18.toInt(), .04f)
         t.textSize = fit(a.title, t, col, w * .07f, w * .042f, 4)
-        val tl = StaticLayout.Builder.obtain(a.title, 0, a.title.length, t, col).setAlignment(Layout.Alignment.ALIGN_CENTER)
+        val tl = com.cerniera.kit.Cornice.laid(StaticLayout.Builder.obtain(a.title, 0, a.title.length, t, col).setAlignment(Layout.Alignment.ALIGN_CENTER)
             .setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED).setLineSpacing(0f, 1.15f).setMaxLines(4)
-            .setEllipsize(android.text.TextUtils.TruncateAt.END).setIncludePad(false).build()
+            .setEllipsize(android.text.TextUtils.TruncateAt.END).setIncludePad(false).build(), a.title)
         val by = author(a).ifBlank { a.site.uppercase() }
         val byP = paint(ctx, Kit.sans(ctx, 500), 0xFF5A4E44.toInt(), .25f).apply { textSize = w * .028f }
         val total = tl.height + 16 * dp + byP.textSize

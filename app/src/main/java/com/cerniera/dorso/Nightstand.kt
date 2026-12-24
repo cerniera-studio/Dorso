@@ -192,14 +192,16 @@ class Nightstand : AppWidgetProvider() {
          *    "Enthusi… Who…").
          *  - Small: the jacket, full bleed, with a band of the finish at the foot.
          */
-        fun paint(c: Context, w: Float, h: Float, density: Float, look: WidgetLook, ground: Ground, a: Article?): Bitmap {
-            val d = min(density, sqrt(1_600_000f * com.cerniera.kit.WidgetBudget.scale(c) / (w * h)))
-            val bmp = Bitmap.createBitmap(max(1, (w * d).toInt()), max(1, (h * d).toInt()), Bitmap.Config.ARGB_8888)
+        fun paint(c: Context, w: Float, full: Float, density: Float, look: WidgetLook, ground: Ground, a: Article?): Bitmap {
+            // The content keeps clear of the strip where a launcher draws a stack's dots; the finish fills the whole widget (24 Dec 2026)
+            val h = full - com.cerniera.kit.Spec.dots(w, full)
+            val d = min(density, sqrt(1_600_000f * com.cerniera.kit.WidgetBudget.scale(c) / (w * full)))
+            val bmp = Bitmap.createBitmap(max(1, (w * d).toInt()), max(1, (full * d).toInt()), Bitmap.Config.ARGB_8888)
             val cv = Canvas(bmp); cv.scale(d, d)
-            val radius = min(look.radius, min(w, h) / 2)
+            val radius = min(look.radius, min(w, full) / 2)
             val k = Grammar.scale(w, h)
             val pad = Grammar.inset(w, h, k)
-            val surface = Surface(look.finish, ground, w, h, radius, 1.1f / d)
+            val surface = Surface(look.finish, ground, w, full, radius, 1.1f / d)
 
             if (a == null) {
                 surface.paint(cv)
@@ -209,10 +211,10 @@ class Nightstand : AppWidgetProvider() {
             }
 
             // The cover on its side, or a single column: the book, then its words, down the middle
-            if (com.cerniera.kit.SizeClass.of(w, h) == com.cerniera.kit.SizeClass.TALL_SLIVER && h >= 170f) { surface.paint(cv); sliver(c, cv, surface, d, a); return bmp }
+            if (com.cerniera.kit.SizeClass.of(w, full) == com.cerniera.kit.SizeClass.TALL_SLIVER && full >= 170f) { surface.paint(cv); sliver(c, cv, com.cerniera.kit.Spec.above(surface), d, a); return bmp }
 
             // Too small for a book beside its words: the jacket full bleed, the time left on a band
-            if (min(w, h) < 90f || (w < 150f && h < 200f)) { cover(c, cv, w, h, d, radius, k, a, surface); return bmp }
+            if (min(w, full) < 90f || (w < 150f && full < 200f)) { cover(c, cv, w, full, d, radius, k, a, surface); return bmp }
 
             surface.paint(cv)
             val label = if (a.progress >= .01f) "Reading" else "Up next"
@@ -224,7 +226,7 @@ class Nightstand : AppWidgetProvider() {
             val ASPECT = .64f
             // A square under 220 dp is too small for the title across the foot: it takes the row's arrangement
             // and a larger square stands the book above its words, as a column does (the book can then be as tall as the room)
-            val shape = Grammar.shape(w, h).let { if (it != Grammar.Shape.SQUARE) it else if (min(w, h) < 220f) Grammar.Shape.ROW else Grammar.Shape.COLUMN }
+            val shape = Grammar.shape(w, full).let { if (it != Grammar.Shape.SQUARE) it else if (min(w, h) < 220f) Grammar.Shape.ROW else Grammar.Shape.COLUMN }
             when (shape) {
                 Grammar.Shape.COLUMN -> {
                     val colW = w - 2 * pad
@@ -273,11 +275,22 @@ class Nightstand : AppWidgetProvider() {
                     // the book took so much that the label, byline and time read "UP NE…", "Cernier…", "3 min r…"
                     val maxBw = minOf(w * .42f, (w - 2 * pad - 16f * k - 110f * k).coerceAtLeast(w * .26f))
                     if (bw > maxBw) { bw = maxBw; bh = bw / ASPECT }
+                    val by0 = byline(a)
+                    // A long title is kept whole (24 Dec 2026): the book gives up a little width, then the byline its line
+                    val labelEnd = Grammar.eyebrow(c, Canvas(), surface, label, pad, pad, w / 2, k)
+                    fun holds(part: Float, withBy: Boolean): Boolean {
+                        val cw = w - pad - (pad + bw * part + max(2.5f, bw * part * .045f) + 16f * k)
+                        val room = footTop - labelEnd - (if (by0 != null && withBy) mp.textSize * 1.6f else 0f)
+                        val t = Grammar.title(c, a.title, 0, cw, room, k, 5, largest = 28f)
+                        return Grammar.fitsWhole(a.title, t.paint, cw, t.lines.size)
+                    }
+                    val (part, withBy) = listOf(1f to true, .92f to true, .84f to true, .92f to false, .84f to false, .76f to false).firstOrNull { holds(it.first, it.second) } ?: (1f to true)
+                    bw *= part; bh *= part
                     val book = RectF(pad, (h - bh) / 2, pad + bw, (h + bh) / 2)
                     drawBook(c, cv, book, d, a)
                     val x = book.right + max(2.5f, bw * .045f) + 16f * k; val colW = w - x - pad
                     val y = Grammar.eyebrow(c, cv, surface, label, x, pad, colW, k)
-                    val by = byline(a)
+                    val by = by0.takeIf { withBy }
                     val bp = Grammar.meta(c, k, surface.muted(x + colW / 2, h / 2))
                     val byH = if (by != null) bp.textSize * 1.6f else 0f
                     // The title grows to fill the column between the label and the foot

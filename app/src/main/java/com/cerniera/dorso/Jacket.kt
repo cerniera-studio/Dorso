@@ -991,7 +991,8 @@ object Jacket {
             }
             line.lineTo(xs[count - 1], foot); line.close()
             val mist = blend(ridge[layer], pal[1], if (layer == 2) .05f else .38f)
-            p.style = Paint.Style.FILL
+            val solid = 0xFF000000.toInt()     // a shader takes the paint's own alpha: whole, for these
+            p.style = Paint.Style.FILL; p.color = solid
             p.shader = LinearGradient(0f, base[layer] - amp[layer] * .6f, 0f, base[layer] + h * .11f, ridge[layer], mist, Shader.TileMode.CLAMP)
             c.drawPath(line, p); p.shader = null
 
@@ -1003,7 +1004,9 @@ object Jacket {
                 val face = Path().apply {
                     moveTo(xs[i], ys[i] - 4 * dp)
                     for (q in 1..5) lineTo(spine[q], ys[i] + reach * q / 5f)
-                    lineTo(far, ys[i] + reach); lineTo(far, ys[i] - 4 * dp); close()
+                    // Out along the foot of the slope to the valley, so the shade ends on the hill's own line
+                    if (i + 1 < count) lineTo(far, ys[i + 1] + amp[layer] * .12f)
+                    lineTo(far, ys[i] - 4 * dp); close()
                 }
                 // Darkest under the summit, gone by the foot, as the mist takes it
                 p.shader = LinearGradient(0f, ys[i], 0f, ys[i] + reach, withAlpha(0x05090C, if (layer == 2) .5f else .36f), withAlpha(0x05090C, 0f), Shader.TileMode.CLAMP)

@@ -1486,9 +1486,14 @@ class ReaderView(c: Context) : View(c) {
     private fun drawJacket(c: Canvas, style: Int) {
         val r = jacketRect()
         if (r.width() < width) {
-            // Turned: the book stands on the dark, a soft shadow under it
-            shade.shader = null; shade.color = withAlpha(0x000000, .45f)
-            c.drawRect(r.left + 6 * dp, r.top + 8 * dp, r.right + 6 * dp, r.bottom, shade)
+            // Turned: the book stands on its own, a soft shadow falling to its right and a breath on its left
+            for ((x0, x1, a) in listOf(Triple(r.right, r.right + 26 * dp, if (Kit.dark) .55f else .26f), Triple(r.left, r.left - 10 * dp, if (Kit.dark) .35f else .12f))) {
+                val deep = withAlpha(0x000000, a)
+                shade.shader = android.graphics.LinearGradient(x0, 0f, x1, 0f, intArrayOf(deep, withAlpha(0x000000, a * .35f), 0), floatArrayOf(0f, .4f, 1f), android.graphics.Shader.TileMode.CLAMP)
+                shade.color = -0x1000000
+                c.drawRect(min(x0, x1), r.top, max(x0, x1), r.bottom, shade)
+            }
+            shade.shader = null
         }
         c.drawBitmap(jacket(style), r.left, r.top, null)
     }

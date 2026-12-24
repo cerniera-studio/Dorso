@@ -149,10 +149,22 @@ object Jacket {
             p.textSize = size
             val l = StaticLayout.Builder.obtain(s, 0, s.length, p, col).setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED).build()
             val widest = (0 until l.lineCount).maxOf { l.getLineWidth(it) }
-            if (l.lineCount <= lines && widest <= col) return size
+            if (l.lineCount <= lines && widest <= col && whole(l, s)) return size
+            size *= .94f
+        }
+        // A long word that still won't go whole: a little smaller again, rather than broken in two
+        size = lo
+        while (size > lo * .6f) {
+            p.textSize = size
+            if (whole(StaticLayout.Builder.obtain(s, 0, s.length, p, col).setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED).build(), s)) return size
             size *= .94f
         }
         return lo
+    }
+
+    /** No line of [l] ends inside a word. */
+    private fun whole(l: Layout, s: String) = (0 until l.lineCount - 1).none { i ->
+        val e = l.getLineEnd(i); e in 1 until s.length && s[e - 1].isLetterOrDigit() && s[e].isLetterOrDigit()
     }
 
     private fun block(c: Canvas, s: String, p: TextPaint, x: Float, y: Float, col: Int, lines: Int, spacing: Float): Float {
@@ -516,6 +528,12 @@ object Jacket {
             c.drawCircle(sunX + rr * cos(ang), sunY + rr * sin(ang), (.5f + .6f * r.nextFloat()) * dp, p)
         }
 
+        // Hairline print frame, the sea rising over its foot
+        val frame = w * .065f
+        p.style = Paint.Style.STROKE; p.color = withAlpha(pal[7] and 0xFFFFFF, .28f); p.strokeWidth = 1f * dp
+        c.drawRect(frame, frame, w - frame, h - frame, p)
+        p.style = Paint.Style.FILL
+
         // Layered woodblock wave bands rising from the lower half
         val waveCols = intArrayOf(pal[5], pal[4], pal[3], blend(pal[3], 0xFF070C14.toInt(), .35f))
         val path = Path()
@@ -554,6 +572,18 @@ object Jacket {
                 if (i == 0) crest.moveTo(x, y) else crest.lineTo(x, y)
             }
             c.drawPath(crest, p)
+            // Spray flung up from the first two crests, thinning as it rises
+            if (layer < 2) {
+                p.style = Paint.Style.FILL
+                repeat(110) {
+                    val t = r.nextFloat(); val up = r.nextFloat().let { it * it }
+                    val y = baseY + sin(t * PI.toFloat() * freq + ph) * amp + sin(t * PI.toFloat() * freq * 2f + ph * 1.4f) * amp * .28f - cos(t * PI.toFloat() * 1.1f + layer) * amp * .45f
+                    p.color = withAlpha(pal[6] and 0xFFFFFF, .85f * (1f - up))
+                    c.drawCircle(t * w, y - 2 * dp - up * h * .05f, (.5f + .9f * r.nextFloat() * (1f - up)) * dp, p)
+                }
+                p.style = Paint.Style.STROKE
+                p.color = withAlpha(pal[6] and 0xFFFFFF, .78f - layer * .08f)
+            }
 
             // Secondary interior wave striations
             p.color = withAlpha(pal[6] and 0xFFFFFF, .22f); p.strokeWidth = .9f * dp
@@ -563,20 +593,6 @@ object Jacket {
             }
             p.style = Paint.Style.FILL
         }
-
-        // Fine stippled sea spray above the upper crest
-        p.color = withAlpha(pal[6] and 0xFFFFFF, .75f)
-        repeat(180) {
-            val sx = r.nextFloat() * w
-            val sy = h * (.50f + r.nextFloat() * .26f)
-            c.drawCircle(sx, sy, (.5f + 1.1f * r.nextFloat()) * dp, p)
-        }
-
-        // Hairline print frame
-        val frame = w * .065f
-        p.style = Paint.Style.STROKE; p.color = withAlpha(pal[7] and 0xFFFFFF, .28f); p.strokeWidth = 1f * dp
-        c.drawRect(frame, frame, w - frame, h - frame, p)
-        p.style = Paint.Style.FILL
 
         // Typography in the upper sky field
         val m = w * .115f; val col = (w - 2 * m).toInt()
@@ -674,6 +690,7 @@ object Jacket {
             // Midrib + delicate venation
             p.strokeWidth = .75f * dp; p.color = withAlpha(pal[1] and 0xFFFFFF, .72f)
             c.drawLine(px0, py0, ex, ey, p)
+            c.save(); c.clipPath(leafPath)
             for (v in 1..4) {
                 val vt = v / 5f
                 val vx = px0 + (ex - px0) * vt; val vy = py0 + (ey - py0) * vt
@@ -682,6 +699,7 @@ object Jacket {
                 c.drawLine(vx, vy, tipX + nx * vLen * .65f, tipY + ny * vLen * .65f, p)
                 c.drawLine(vx, vy, tipX - nx * vLen * .65f, tipY - ny * vLen * .65f, p)
             }
+            c.restore()
 
             // Occasional berry/bud on accent nodes
             if (i % 3 == 0) {
@@ -744,55 +762,59 @@ object Jacket {
         // Floor plane beneath the arcade
         p.color = pal[1]; c.drawRect(0f, plinthY, w.toFloat(), h.toFloat(), p)
 
-        // Three receding nested portal arches (or a twin colonnade, chosen from seed)
+        // A vaulted passage seen through each arch: rib after rib drawing in to one vanishing point,
+        // paler towards the far end, where it opens on the sea with the sun standing on it
         val twin = r.nextBoolean()
+        val side = if (r.nextBoolean()) 1f else -1f
+        fun arch(l: Float, t: Float, rr: Float, b: Float) = Path().apply {
+            val ww = rr - l
+            moveTo(l, b); lineTo(l, t + ww / 2); arcTo(RectF(l, t, rr, t + ww), 180f, 180f, false); lineTo(rr, b); close()
+        }
         fun drawArchPortal(ax: Float, aw: Float, top: Float, bottom: Float, depth: Int) {
-            val rad = aw / 2f
-            val springY = top + rad
-            val outer = Path().apply {
-                moveTo(ax, bottom); lineTo(ax, springY)
-                arcTo(RectF(ax, top, ax + aw, top + aw), 180f, 180f, false)
-                lineTo(ax + aw, bottom); close()
-            }
-            p.color = pal[3]; c.drawPath(outer, p)
-
-            // Receding stepped inner arches in perspective
-            c.save(); c.clipPath(outer)
-            val sunDir = if (r.nextBoolean()) 1f else -1f
-            for (k in 1..depth) {
-                val frac = k.toFloat() / (depth + 1)
-                val insetX = aw * .11f * k
-                val insetTop = (bottom - top) * .06f * k
-                val shiftX = sunDir * aw * .045f * k
-                val ix = ax + insetX + shiftX
-                val iw = (aw - 2 * insetX).coerceAtLeast(8f)
-                val itop = top + insetTop
-                val irad = iw / 2f
-                val stepPath = Path().apply {
-                    moveTo(ix, bottom); lineTo(ix, itop + irad)
-                    arcTo(RectF(ix, itop, ix + iw, itop + iw), 180f, 180f, false)
-                    lineTo(ix + iw, bottom); close()
+            val vx = ax + aw * (.5f + .1f * side); val vy = bottom - (bottom - top) * .3f
+            val f = FloatArray(depth + 1) { k -> .72f.pow(k) }
+            fun lx(k: Int) = vx + (ax - vx) * f[k]
+            fun rx(k: Int) = vx + (ax + aw - vx) * f[k]
+            fun ty(k: Int) = vy + (top - vy) * f[k]
+            fun by(k: Int) = vy + (bottom - vy) * f[k]
+            for (k in 0 until depth) {
+                val near = k / (depth - 1f)
+                val stone = blend(pal[3], pal[1], .1f + .8f * near)
+                c.save(); c.clipPath(arch(lx(k), ty(k), rx(k), by(k)))
+                p.style = Paint.Style.FILL; p.color = stone; c.drawRect(lx(k), ty(k), rx(k), by(k), p)
+                // One wall in the light from the far end, the other in shade
+                fun wall(x0: Float, x1: Float, colour: Int) {
+                    p.color = colour
+                    c.drawPath(Path().apply { moveTo(x0, by(k)); lineTo(x0, ty(k)); lineTo(x1, ty(k + 1)); lineTo(x1, by(k + 1)); close() }, p)
                 }
-                p.color = blend(pal[1], pal[3], .22f + .55f * frac)
-                c.drawPath(stepPath, p)
+                wall(lx(k), lx(k + 1), if (side > 0) blend(stone, pal[2], .16f) else blend(stone, pal[3], .35f))
+                wall(rx(k), rx(k + 1), if (side > 0) blend(stone, pal[3], .35f) else blend(stone, pal[2], .16f))
+                // The floor, the light running down it
+                p.color = blend(stone, pal[2], .3f + .35f * near)
+                c.drawPath(Path().apply { moveTo(lx(k), by(k)); lineTo(rx(k), by(k)); lineTo(rx(k + 1), by(k + 1)); lineTo(lx(k + 1), by(k + 1)); close() }, p)
+                c.restore()
+                // The rib's lit arris
+                if (k > 0) { p.style = Paint.Style.STROKE; p.color = withAlpha(pal[2] and 0xFFFFFF, .22f + .3f * near); p.strokeWidth = .9f * dp; c.drawPath(arch(lx(k), ty(k), rx(k), by(k)), p) }
             }
-            // Diagonal geometric sunlight shaft cutting across the archway floor
-            val beam = Path().apply {
-                moveTo(ax + aw * .12f, bottom)
-                lineTo(ax + aw * .75f, bottom)
-                lineTo(ax + aw * 1.15f, springY + (bottom - springY) * .25f)
-                lineTo(ax + aw * .42f, springY + (bottom - springY) * .45f)
-                close()
-            }
-            p.color = withAlpha(pal[2] and 0xFFFFFF, .28f)
-            c.drawPath(beam, p)
+            // The far opening: sky, the sun, the sea
+            val l = lx(depth); val t = ty(depth); val rr = rx(depth); val b = by(depth)
+            p.style = Paint.Style.FILL
+            c.save(); c.clipPath(arch(l, t, rr, b))
+            p.color = blend(pal[2], 0xFFFFF6E4.toInt(), .45f); c.drawRect(l, t, rr, b, p)
+            val sea = b - (b - t) * .3f
+            p.color = pal[5]; c.drawCircle(l + (rr - l) * .5f, sea - (rr - l) * .08f, (rr - l) * .25f, p)
+            p.color = blend(pal[1], 0xFF35606B.toInt(), .7f); c.drawRect(l, sea, rr, b, p)
             c.restore()
 
-            // Crisp stone archivolt outline + keystone
-            p.style = Paint.Style.STROKE; p.color = withAlpha(pal[2] and 0xFFFFFF, .55f); p.strokeWidth = 1.4f * dp
-            c.drawPath(outer, p)
+            // Crisp stone archivolt: two mouldings and a keystone on the crown
+            val outer = arch(ax, top, ax + aw, bottom)
+            p.style = Paint.Style.STROKE; p.color = pal[1]; p.strokeWidth = 7f * dp; c.save()
+            c.clipOutPath(outer); c.drawPath(arch(ax, top, ax + aw, bottom), p)
+            p.color = withAlpha(pal[2] and 0xFFFFFF, .7f); p.strokeWidth = 1.2f * dp
+            c.drawPath(arch(ax - 4.5f * dp, top - 4.5f * dp, ax + aw + 4.5f * dp, bottom), p); c.restore()
             p.style = Paint.Style.FILL; p.color = pal[5]
-            c.drawRect(ax + rad - 3.5f * dp, top - 4 * dp, ax + rad + 3.5f * dp, top + 5 * dp, p)
+            val kx = ax + aw / 2
+            c.drawPath(Path().apply { moveTo(kx - 5 * dp, top - 8 * dp); lineTo(kx + 5 * dp, top - 8 * dp); lineTo(kx + 3.2f * dp, top + 3 * dp); lineTo(kx - 3.2f * dp, top + 3 * dp); close() }, p)
         }
 
         if (twin) {
@@ -944,45 +966,60 @@ object Jacket {
         val sunR = w * .135f
         p.color = pal[2]; c.drawCircle(sunX, sunY, sunR, p)
 
-        // Three receding jagged alpine ranges with woodcut shadow-face hatching
-        val ridgeColors = intArrayOf(pal[3], pal[4], pal[5])
-        val ridgeBase = floatArrayOf(h * .60f, h * .71f, h * .82f)
-        val ridgeAmp = floatArrayOf(h * .15f, h * .14f, h * .12f)
-        val path = Path()
+        // Three ranges, each nearer one darker, mist lying at the foot of each. Every peak has a lit
+        // face and a shaded one, parted by a broken spine and cut with a woodblock's slanting strokes
+        val ridge = intArrayOf(pal[3], pal[4], pal[5])
+        val base = floatArrayOf(h * .63f, h * .755f, h * .885f)
+        val amp = floatArrayOf(h * .165f, h * .15f, h * .135f)
         for (layer in 0..2) {
-            val pts = 7 + layer * 2
-            val xs = FloatArray(pts) { i -> w * i / (pts - 1f) }
-            val ys = FloatArray(pts) { i ->
-                val edgeDip = if (i == 0 || i == pts - 1) .35f else 1f
-                ridgeBase[layer] - ridgeAmp[layer] * edgeDip * (.25f + .75f * r.nextFloat())
-            }
-            path.reset(); path.moveTo(0f, h.toFloat())
-            for (i in 0 until pts) path.lineTo(xs[i], ys[i])
-            path.lineTo(w.toFloat(), h.toFloat()); path.close()
-            p.style = Paint.Style.FILL; p.color = ridgeColors[layer]
-            c.drawPath(path, p)
-
-            // Woodcut shaded right-hand slopes + diagonal engraving hatches
-            c.save(); c.clipPath(path)
-            p.color = withAlpha(0x000000, .24f)
-            for (i in 0 until pts - 1) {
-                if (ys[i + 1] > ys[i]) {
-                    val face = Path().apply {
-                        moveTo(xs[i], ys[i]); lineTo(xs[i + 1], ys[i + 1])
-                        lineTo(xs[i + 1], h.toFloat()); lineTo(xs[i], h.toFloat()); close()
-                    }
-                    c.drawPath(face, p)
+            val peaks = 2 + layer
+            val gap = w / peaks.toFloat()
+            val shift = gap * (r.nextFloat() * .5f - .25f)
+            // Valley, peak, valley… from beyond one edge to beyond the other
+            val count = 2 * peaks + 3
+            val xs = FloatArray(count) { i -> (i - 1) * gap / 2 + shift + (if (i % 2 == 0) 0f else gap * .16f * (r.nextFloat() - .5f)) }
+            val ys = FloatArray(count) { i -> if (i % 2 == 0) base[layer] - amp[layer] * .22f * r.nextFloat() else base[layer] - amp[layer] * (.62f + .38f * r.nextFloat()) }
+            val foot = h.toFloat()
+            // The skyline between a valley and a peak is broken once or twice, never ruled
+            val line = Path(); line.moveTo(xs[0], foot); line.lineTo(xs[0], ys[0])
+            for (i in 1 until count) {
+                for (q in 1..2) {
+                    val t = q / 3f + .1f * (r.nextFloat() - .5f)
+                    line.lineTo(xs[i - 1] + (xs[i] - xs[i - 1]) * t, ys[i - 1] + (ys[i] - ys[i - 1]) * t + amp[layer] * .07f * (r.nextFloat() - .35f))
                 }
+                line.lineTo(xs[i], ys[i])
             }
-            p.style = Paint.Style.STROKE; p.strokeWidth = .9f * dp
-            p.color = withAlpha(pal[0] and 0xFFFFFF, .14f)
-            var hx = -h * .4f
-            while (hx < w + h * .4f) {
-                c.drawLine(hx, ridgeBase[layer] - ridgeAmp[layer], hx + h * .28f, h.toFloat(), p)
-                hx += (5.5f + layer * 1.5f) * dp
-            }
-            c.restore()
+            line.lineTo(xs[count - 1], foot); line.close()
+            val mist = blend(ridge[layer], pal[1], if (layer == 2) .05f else .38f)
             p.style = Paint.Style.FILL
+            p.shader = LinearGradient(0f, base[layer] - amp[layer] * .6f, 0f, base[layer] + h * .11f, ridge[layer], mist, Shader.TileMode.CLAMP)
+            c.drawPath(line, p); p.shader = null
+
+            c.save(); c.clipPath(line)
+            for (i in 1 until count step 2) {
+                val reach = (base[layer] + amp[layer] * .55f) - ys[i]
+                val far = if (i + 1 < count) xs[i + 1] else xs[i] + gap / 2
+                val spine = FloatArray(6) { q -> xs[i] + gap * .07f * (if (q % 2 == 0) -1 else 1) * (if (q == 0) 0f else .5f + r.nextFloat()) + gap * .03f * q }
+                val face = Path().apply {
+                    moveTo(xs[i], ys[i] - 4 * dp)
+                    for (q in 1..5) lineTo(spine[q], ys[i] + reach * q / 5f)
+                    lineTo(far, ys[i] + reach); lineTo(far, ys[i] - 4 * dp); close()
+                }
+                // Darkest under the summit, gone by the foot, as the mist takes it
+                p.shader = LinearGradient(0f, ys[i], 0f, ys[i] + reach, withAlpha(0x05090C, if (layer == 2) .5f else .36f), withAlpha(0x05090C, 0f), Shader.TileMode.CLAMP)
+                c.drawPath(face, p); p.shader = null
+                c.save(); c.clipPath(face)
+                p.style = Paint.Style.STROKE; p.strokeWidth = .9f * dp
+                p.shader = LinearGradient(0f, ys[i], 0f, ys[i] + reach * .8f, withAlpha(pal[0] and 0xFFFFFF, .3f), withAlpha(pal[0] and 0xFFFFFF, 0f), Shader.TileMode.CLAMP)
+                var q = -reach
+                while (q < gap) { c.drawLine(xs[i] - gap * .2f + q, ys[i], xs[i] - gap * .2f + q + reach * .7f, ys[i] + reach, p); q += 5f * dp }
+                p.shader = null; p.style = Paint.Style.FILL
+                c.restore()
+            }
+            // The lit edge of the skyline
+            p.style = Paint.Style.STROKE; p.strokeWidth = 1.1f * dp; p.color = withAlpha(blend(pal[2], pal[0], .5f) and 0xFFFFFF, .4f - .1f * layer)
+            c.drawPath(line, p); p.style = Paint.Style.FILL
+            c.restore()
         }
 
         // Crisp topographic rule framing the sky

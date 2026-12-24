@@ -33,6 +33,9 @@ Things the emulator can't show, checked by hand on the Galaxy Z Fold 8 Ultra. Of
 ## Cover screen
 
 - [x] The six jackets swipe in turn; a tap lifts the corner and says to unfold
+- [ ] The covers turn as smoothly as the pages inside: forward curls over, back swings over from the spine, and quick flicks never drop one
+- [ ] Turned on its side, the standing book's covers turn both ways; the one going over fades behind the stack
+- [ ] The six new jackets (Onda, Botanica, Arco, Carta, Alpi, Fregio) are crisp, and long titles are never cut or broken
 
 ## Nightstand widget
 

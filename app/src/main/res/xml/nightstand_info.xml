@@ -10,6 +10,7 @@
     android:maxResizeWidth="560dp"
     android:maxResizeHeight="520dp"
     android:previewImage="@drawable/preview_widget"
+    android:previewLayout="@layout/nightstand"
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="0"
     android:initialLayout="@layout/nightstand"

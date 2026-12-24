@@ -28,6 +28,7 @@ import com.cerniera.kit.Kit
 import com.cerniera.kit.Shapes
 import com.cerniera.kit.Surface
 import com.cerniera.kit.withAlpha
+import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -67,6 +68,8 @@ class Nightstand : AppWidgetProvider() {
         const val SEAT_WIDGET = "dorso.widget"
         const val SEAT_SIZE = "dorso.seat.size"
 
+        private val worker = Executors.newSingleThreadExecutor()
+
         private fun store(c: Context) = c.getSharedPreferences("nightstand", Context.MODE_PRIVATE)
 
         /** Redraws every Nightstand on the phone, off the main thread. Cheap when there are none. */
@@ -75,7 +78,7 @@ class Nightstand : AppWidgetProvider() {
             val m = AppWidgetManager.getInstance(app) ?: return
             val ids = only ?: runCatching { m.getAppWidgetIds(ComponentName(app, Nightstand::class.java)) }.getOrNull() ?: return
             if (ids.isEmpty()) return
-            Thread {
+            worker.execute {
                 runCatching {
                     Backdrop.invalidate()
                     Family.seats(app, store(app), ids) { sizes(m, it) }
@@ -83,7 +86,7 @@ class Nightstand : AppWidgetProvider() {
                     val look = look(app)
                     for (id in ids) draw(app, m, id, a, look)
                 }.onFailure { android.util.Log.w("Dorso", "nightstand", it) }
-            }.start()
+            }
         }
 
         /** The book on the nightstand: opened most recently and not finished, else the newest on the shelf. */

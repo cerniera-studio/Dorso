@@ -5,11 +5,14 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -37,15 +40,24 @@ class SignInActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var address: EditText
     private lateinit var progress: View
+    private var backCallback: OnBackInvokedCallback? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         if (Crash.show(this, "Dorso")) return
         Kit.follow(this)
-        window.statusBarColor = Kit.GROUND; window.navigationBarColor = Kit.GROUND
+        window.decorView.setBackgroundColor(Kit.GROUND)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            backCallback = OnBackInvokedCallback {
+                if (::web.isInitialized && web.canGoBack()) web.goBack() else finishSigningIn()
+            }.also {
+                onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, it)
+            }
+        }
         val site = intent.getStringExtra(SITE)?.let { Accounts.byKey(it) }
-        val start = site?.login ?: intent.getStringExtra(URL) ?: "about:blank"
+        val rawStart = site?.login ?: intent.getStringExtra(URL)
+        val start = rawStart?.takeIf { isAllowedUrl(it) } ?: "about:blank"
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Kit.GROUND) }
         val bar = LinearLayout(this).apply {
@@ -80,11 +92,13 @@ class SignInActivity : Activity() {
         CookieManager.getInstance().apply { setAcceptCookie(true); setAcceptThirdPartyCookies(web, true) }
         web.settings.apply {
             javaScriptEnabled = true; domStorageEnabled = true
+            allowFileAccess = false; allowContentAccess = false
             userAgentString = userAgentString.replace("; wv", "").replace(Regex("""Version/\d+\.\d+ """), "")
         }
         web.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = !r.url.scheme.orEmpty().startsWith("http")
-            override fun onPageStarted(v: WebView, url: String, icon: Bitmap?) { if (!address.hasFocus() && url.startsWith("http")) address.setText(url) }
+            override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) =
+                r.url.scheme?.lowercase() !in ALLOWED_SCHEMES
+            override fun onPageStarted(v: WebView, url: String, icon: Bitmap?) { if (!address.hasFocus() && isAllowedUrl(url)) address.setText(url) }
             override fun onPageFinished(v: WebView, url: String) { CookieManager.getInstance().flush() }
         }
         web.webChromeClient = object : WebChromeClient() {
@@ -100,26 +114,39 @@ class SignInActivity : Activity() {
 
     private fun go(s: String) {
         val t = s.trim()
-        val url = Fetch.linkIn(t) ?: if (t.contains('.') && !t.contains(' ')) "https://$t" else return
+        val url = Fetch.linkIn(t) ?: if (t.contains('.') && !t.contains(' ') && !t.contains(':')) "https://$t" else return
+        if (!isAllowedUrl(url)) return
         address.clearFocus()
         web.loadUrl(url)
     }
 
     private fun finishSigningIn() {
         CookieManager.getInstance().flush()
-        if (intent.getStringExtra(SITE) == null) web.url?.let { Accounts.addOther(this, it) }
+        if (intent.getStringExtra(SITE) == null) web.url?.takeIf { isAllowedUrl(it) }?.let { Accounts.addOther(this, it) }
         finish()
     }
 
-    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); web.saveState(out) }
+    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); if (::web.isInitialized) web.saveState(out) }
 
     @Deprecated("Back walks back through the site first")
-    override fun onBackPressed() { if (web.canGoBack()) web.goBack() else finishSigningIn() }
+    override fun onBackPressed() { if (::web.isInitialized && web.canGoBack()) web.goBack() else finishSigningIn() }
 
-    override fun onDestroy() { if (::web.isInitialized) web.destroy(); super.onDestroy() }
+    override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            backCallback?.let { runCatching { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) } }
+            backCallback = null
+        }
+        if (::web.isInitialized) web.destroy()
+        super.onDestroy()
+    }
 
     companion object {
         const val SITE = "site"; const val URL = "url"
+        private val ALLOWED_SCHEMES = setOf("http", "https")
+        private fun isAllowedUrl(u: String): Boolean {
+            val s = runCatching { android.net.Uri.parse(u).scheme?.lowercase() }.getOrNull()
+            return s in ALLOWED_SCHEMES
+        }
         fun open(c: Context, site: String? = null, url: String? = null) =
             c.startActivity(Intent(c, SignInActivity::class.java).putExtra(SITE, site).putExtra(URL, url))
     }

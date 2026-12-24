@@ -11,6 +11,7 @@ import android.os.Looper
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.util.concurrent.Executors
 import com.cerniera.kit.Card
 import com.cerniera.kit.Crash
 import com.cerniera.kit.Kit
@@ -33,6 +34,7 @@ import com.cerniera.kit.text
  */
 class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
+    private val fetchWorker = Executors.newSingleThreadExecutor()
     private lateinit var screen: Screen
     private lateinit var shelf: LinearLayout
     private lateinit var note: TextView
@@ -45,9 +47,10 @@ class MainActivity : Activity() {
         super.onCreate(saved)
         if (Crash.show(this, "Dorso")) return
         Kit.follow(this)
-        // For the emulator walks: the first-time guide would sit over the page they turn
-        if (intent?.getBooleanExtra("noguide", false) == true) getSharedPreferences("dorso", MODE_PRIVATE).edit().putBoolean("guided", true).commit()
-        window.statusBarColor = Kit.GROUND; window.navigationBarColor = Kit.GROUND
+        // For the emulator walks (debug builds only): the first-time guide would sit over the page they turn
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra("noguide", false) == true) {
+            getSharedPreferences("dorso", MODE_PRIVATE).edit().putBoolean("guided", true).commit()
+        }
         window.decorView.setBackgroundColor(Kit.GROUND)
 
         screen = Screen(this, "Dorso", "Long reads, set as a book")
@@ -113,9 +116,12 @@ class MainActivity : Activity() {
         }
         Nightstand.seatFrom(this, i)
         // Momento's note in Fold Widgets ("Carry on · …"): open that read at your page
-        i.getStringExtra("read")?.let { id -> i.removeExtra("read"); if (Store.get(this, id) != null) { ReaderActivity.open(this, id); return } }
-        // For the emulator walk: draw the nightstand at each of a matrix of sizes (dp) in several
-        // finishes over a wallpaper-like ground, into files/nightstand-<finish>-<w>x<h>.png
+        i.getStringExtra("read")?.let { id ->
+            i.removeExtra("read")
+            if (VALID_ID.matches(id) && Store.get(this, id) != null) { ReaderActivity.open(this, id); return }
+        }
+        if (!BuildConfig.DEBUG) return
+        // Debug-only emulator walk hooks below
         i.getStringExtra("nightstand")?.let { spec ->
             val wall = Bitmap.createBitmap(240, 240, Bitmap.Config.ARGB_8888).also { b ->
                 val g = Canvas(b)
@@ -133,7 +139,6 @@ class MainActivity : Activity() {
                     java.io.File(filesDir, "nightstand-${f.name.lowercase()}-${w.toInt()}x${h.toInt()}.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 }
             }
-            // A long title at the shapes it is hardest on, for the eye and the test (24 Dec 2026)
             a?.copy(title = "The quiet engineering behind the longest tunnel under the Alps", byline = "By Francesca Bianchi", site = "The Athletic",
                 blocks = List(14) { _ -> a.blocks }.flatten(), progress = .34f)?.let { l ->
                 for (sz in listOf("72x200", "72x360", "96x380", "130x420", "128x267", "177x300", "248x184", "340x170", "260x260", "430x536")) {
@@ -142,8 +147,6 @@ class MainActivity : Activity() {
                     java.io.File(filesDir, "nightstand-long-$sz.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 }
             }
-            // The picker's preview: Carbonio at the widget's 2x3 size, on the family's one preview canvas
-            // (960 px square at 2.625 px per dp, as Fold Widgets' previews), so it shows at true size beside theirs
             a?.let {
                 val pv = Nightstand.paint(this, 128f, 267f, 2.625f, WidgetLook(com.cerniera.kit.Finish.CARBONIO, 24f), com.cerniera.kit.Ground.flat(0xFF16191A.toInt()), it)
                 val out = Bitmap.createBitmap(960, 960, Bitmap.Config.ARGB_8888)
@@ -153,8 +156,6 @@ class MainActivity : Activity() {
             Nightstand.refresh(this)
             i.removeExtra("nightstand")
         }
-        // For the emulator walk (Zibaldone): mark passages on the sample ("start-end:kind,…", kind 0
-        // highlight, 1 underline), as the reader would, and copy them into the book
         i.getStringExtra("mark")?.let { spec ->
             i.removeExtra("mark")
             Store.get(this, "sample")?.let { a ->
@@ -166,30 +167,24 @@ class MainActivity : Activity() {
                 Store.put(this, a); Zibaldone.sync(this, a)
             }
         }
-        // For the emulator walk: take the sample off the shelf (its passages stay in Zibaldone)
         if (i.getStringExtra("remove") == "sample") { i.removeExtra("remove"); Store.remove(this, "sample"); fill() }
-        // For the emulator walk: the commonplace book, or one of its passages opened at its line
         if (i.getStringExtra("open") == "zibaldone") {
             i.removeExtra("open")
             val n = i.getIntExtra("passage", 0); i.removeExtra("passage")
             val p = if (n > 0) Zibaldone.book(this).passages.getOrNull(n - 1) else null
             val book = Intent(this, ReaderActivity::class.java).putExtra(ReaderActivity.EXTRA_ID, Zibaldone.ID)
-            // A passage: opened from the book, as a tap on it does, so Back returns to the book
             if (p != null && !p.gone) startActivities(arrayOf(book, Intent(this, ReaderActivity::class.java).putExtra(ReaderActivity.EXTRA_ID, p.read)
                 .putExtra(ReaderActivity.EXTRA_AT, p.start).putExtra(ReaderActivity.EXTRA_END, p.end).putExtra(ReaderActivity.EXTRA_FROM_BOOK, true)))
             else startActivity(book)
             return
         }
-        // For the emulator walk: a sign-in page, by site
         i.getStringExtra("signin")?.let { SignInActivity.open(this, site = it); i.removeExtra("signin"); return }
-        // For the emulator walk: open the sample alone in a task of its own, as the widget does
         if (i.getStringExtra("lone") == "sample") Store.all(this).firstOrNull { it.url == SAMPLE_URL }?.let { a ->
             i.removeExtra("lone")
             startActivity(Intent(this, ReaderActivity::class.java).putExtra(ReaderActivity.EXTRA_ID, a.id)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK))
             finish(); return
         }
-        // For the emulator walk: open the sample straight into the reader
         if (i.getStringExtra("open") == "sample") Store.all(this).firstOrNull { it.url == SAMPLE_URL }?.let { a ->
             i.getStringExtra("at")?.toIntOrNull()?.let { a.offset = it; Store.put(this, a) }
             val plate = i.getStringExtra("plate")?.toIntOrNull()
@@ -241,17 +236,19 @@ class MainActivity : Activity() {
         if (busy) return
         busy = true
         say("Fetching the page…")
-        Thread {
-            val r = Fetch.article(this, url)
+        val app = applicationContext
+        fetchWorker.execute {
+            val r = Fetch.article(app, url)
             // A second fetch replaces the preview, keeping its place on the shelf
             val got = r.article?.let { a -> if (had != null) a.copy(id = had.id, savedAt = had.savedAt) else a }
             val worse = got != null && had != null && r.teaser && had.words >= got.words
             // Tavole: the pictures come with the read, fetched once as plates into its own folder
             val withPlates = if (got != null && !worse && got.blocks.any { it.kind == Block.PLATE }) {
-                main.post { say("Fetching the pictures…") }
-                Plates.fetch(this, got, url)
+                main.post { if (!isFinishing && !isDestroyed) say("Fetching the pictures…") }
+                Plates.fetch(app, got, url)
             } else got
             main.post {
+                if (isFinishing || isDestroyed) return@post
                 busy = false
                 val a = r.article
                 if (a == null || withPlates == null) { say(r.problem ?: "Couldn't read that page."); return@post }
@@ -269,7 +266,12 @@ class MainActivity : Activity() {
                 fill()
                 if (!r.teaser) ReaderActivity.open(this, kept.id)
             }
-        }.start()
+        }
+    }
+
+    override fun onDestroy() {
+        fetchWorker.shutdownNow()
+        super.onDestroy()
     }
 
     private fun teaserNote(url: String, words: Int): String {
@@ -374,6 +376,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val SAMPLE_URL = "dorso://sample"
+        private val VALID_ID = Regex("^[A-Za-z0-9_-]{1,64}$")
         /** The sample's edition: a higher number replaces the copy on the shelf (2: with plates). */
         const val SAMPLE_V = 2
         val DOCTRINE_NOTES = listOf(

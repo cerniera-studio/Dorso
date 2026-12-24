@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <!-- Back up saved reads, Zibaldone passages, and reader preferences; exclude signed-in account metadata and cached plates. -->
+    <cloud-backup>
+        <include domain="file" path="reads/" />
+        <include domain="file" path="zibaldone.json" />
+        <include domain="sharedpref" path="dorso.xml" />
+        <exclude domain="sharedpref" path="accounts.xml" />
+        <exclude domain="file" path="plates/" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="reads/" />
+        <include domain="file" path="zibaldone.json" />
+        <include domain="sharedpref" path="dorso.xml" />
+        <exclude domain="sharedpref" path="accounts.xml" />
+        <exclude domain="file" path="plates/" />
+    </device-transfer>
+</data-extraction-rules>

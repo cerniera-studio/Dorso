@@ -63,11 +63,12 @@ size 719 1680;  check cover-again SINGLE True
 offset() { layout | python3 -c "import json,sys; print(json.load(sys.stdin)['offset'])"; }
 field() { layout | python3 -c "import json,sys; print(json.load(sys.stdin).get('$1'))"; }
 
-# The cover screen is the cover: swipe through the six designs, each photographed. A held swipe is
+# The cover screen is the cover: swipe through the twelve designs, each photographed. A held swipe is
 # photographed as the cover turns over onto the next; a tap brings the hint to unfold. The place
 # must not move: the book is shut.
 b=$(offset)
-for k in 1 2 3 4 5 6; do
+adb logcat -c
+for k in 1 2 3 4 5 6 7 8 9 10 11 12; do
   s0=$(field cover)
   adb exec-out screencap -p > "shot-cover-$s0.png"
   if [ $k = 2 ]; then
@@ -82,9 +83,30 @@ for k in 1 2 3 4 5 6; do
   s1=$(field cover)
   if [ "$s1" != "$s0" ]; then echo "::notice::cover: design $s0 -> $s1"; else echo "::error::swipe did not change the cover ($s0)"; fail=1; fi
 done
+spot=$(adb logcat -d -s DorsoCover:I | grep -c "drawn on the spot")
+if [ "$spot" = 0 ]; then echo "::notice::cover: all twelve were ready before the finger"; else echo "::warning::cover: $spot drawn while the finger waited: $(adb logcat -d -s DorsoCover:I | grep -o 'spot: .*' | paste -sd' ')"; fi
+# Back: the cover before swings over from the spine under the finger, as a page does (24 Dec 2026).
+# Drawn a little way and let go, it goes back; three quick flicks turn three covers, none dropped.
+turned() { s1=$(field cover); if [ "$s1" = "$2" ]; then echo "::notice::cover $1: $3 -> $s1"; else echo "::error::cover $1: $3 -> $s1, wanted $2"; fail=1; fi; }
+hold() {  # name y x-from x-hold x-to
+  adb shell input motionevent DOWN $3 $2
+  for i in 1 2 3 4 5 6; do adb shell input motionevent MOVE $(( $3 + ($4 - $3) * i / 6 )) $(( $2 - 8 * i )); done
+  sleep 0.4; adb exec-out screencap -p > "shot-cover-$1.png"
+  [ "$5" = "$4" ] || adb shell input motionevent MOVE $5 $2
+  sleep 0.3; adb shell input motionevent UP $5 $2; sleep 1.6
+}
+s0=$(field cover); hold back 1250 130 480 690; turned back $(( (s0 + 11) % 12 )) $s0
+s0=$(field cover); hold back-little 1250 130 200 200; turned "back, let go early" $s0 $s0
+s0=$(field cover); hold forward-little 1250 600 520 520; turned "forward, let go early" $s0 $s0
+s0=$(field cover)
+adb shell "input swipe 600 1100 120 1060 70; input swipe 600 1100 120 1060 70; input swipe 600 1100 120 1060 70"; sleep 1.8
+turned "three quick flicks" $(( (s0 + 3) % 12 )) $s0
 adb shell input tap 360 900; sleep 0.5; adb exec-out screencap -p > shot-shut-hint.png
 if [ "$(field closed)" = "True" ] && [ "$(offset)" = "$b" ]; then echo "::notice::the cover screen stays shut; place kept"; else echo "::error::the cover screen opened or the place moved (closed=$(field closed), $b -> $(offset))"; fail=1; fi
 size 1680 719; sleep 2; adb exec-out screencap -p > shot-cover-turned.png
+# The phone on its side: the standing book's covers turn too, both ways
+s0=$(field cover); hold turned-forward 400 1050 700 380; turned "on its side, forward" $(( (s0 + 1) % 12 )) $s0
+s0=$(field cover); hold turned-back 400 640 900 1060; turned "on its side, back" $(( (s0 + 11) % 12 )) $s0
 if crashed; then echo "::error::crash on the cover"; fail=1; fi
 
 # Unfolded: reading. Pages turn by hand only: a tap at the right edge must not turn the page
@@ -230,6 +252,10 @@ if [ "$(field onPlate)" = "2:plate" ]; then echo "::notice::the plate stays open
 if crashed; then echo "::error::crash on the plates"; fail=1; fi
 adb shell input keyevent KEYCODE_BACK; sleep 2
 size 1503 1568
+
+# Every jacket side by side: the sample by day, a long title by night, a read with no author or site
+adb shell am start -W -n $PKG/.MainActivity --es jackets all >/dev/null; sleep 15
+for n in day long bare; do adb exec-out run-as $PKG cat files/jackets-$n.png > shot-jackets-$n.png 2>/dev/null; head -c 4 shot-jackets-$n.png | grep -q PNG || { echo "::error::jackets sheet $n missing"; fail=1; }; done
 
 # On the nightstand: the widget drawn at a matrix of sizes (portrait, landscape, square, small, large;
 # cover and main screen sizes) in three finishes over a wallpaper-like ground, each kept as drawn

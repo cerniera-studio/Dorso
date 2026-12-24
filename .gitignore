@@ -3,3 +3,10 @@ build/
 local.properties
 .idea/
 *.iml
+*.p12
+# The encrypted key Officina's builds install with
+!signing/*.p12
+*.jks
+*.keystore
+*.aab
+*.apk

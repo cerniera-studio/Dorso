@@ -9,8 +9,11 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONArray
 
 /**
@@ -25,6 +28,7 @@ import org.json.JSONArray
 object Browser {
     private const val WAIT_MS = 30_000L
     private const val POLL_MS = 700L
+    private val ALLOWED_SCHEMES = setOf("http", "https")
 
     // Ready when the page has real text and isn't a "Just a moment…" check
     private const val READY_JS = """(function(){
@@ -41,53 +45,64 @@ object Browser {
     @SuppressLint("SetJavaScriptEnabled")
     fun page(context: Context, url: String): Result {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Browser.page blocks; call it off the main thread" }
+        require(runCatching { URL(url).protocol.lowercase() in ALLOWED_SCHEMES }.getOrDefault(false)) { "unsupported link" }
         val main = Handler(Looper.getMainLooper())
         val done = CountDownLatch(1)
-        var out: Result? = null
-        var failed: String? = null
+        val cancelled = AtomicBoolean(false)
+        val out = AtomicReference<Result?>(null)
+        val failed = AtomicReference<String?>(null)
         var view: WebView? = null
 
         main.post {
+            if (cancelled.get()) return@post
             val w = WebView(context.applicationContext)
             view = w
             CookieManager.getInstance().apply { setAcceptCookie(true); setAcceptThirdPartyCookies(w, true) }
             w.settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
+                allowFileAccess = false
+                allowContentAccess = false
                 loadsImagesAutomatically = false
                 blockNetworkImage = true
                 // Look like Chrome, not an app's WebView: some sites serve their app-install wall to "wv"
                 userAgentString = userAgentString.replace("; wv", "").replace(Regex("""Version/\d+\.\d+ """), "")
             }
             fun poll() {
-                if (done.count == 0L) return
+                if (cancelled.get() || done.count == 0L) return
                 w.evaluateJavascript(READY_JS) { raw ->
+                    if (cancelled.get() || done.count == 0L) return@evaluateJavascript
                     val s = runCatching { JSONArray("[$raw]").optString(0, "") }.getOrDefault("")
                     if (s.isNotEmpty()) {
                         // Read as soon as the page is ready: waiting longer let Medium's page move on
                         // to another story before it was read (seen twice in the emulator walk)
-                        out = Result(s.substringBefore('\n'), s.substringAfter('\n'))
+                        out.set(Result(s.substringBefore('\n'), s.substringAfter('\n')))
                         done.countDown()
-                    } else main.postDelayed({ poll() }, POLL_MS)
+                    } else if (!cancelled.get()) main.postDelayed({ poll() }, POLL_MS)
                 }
             }
             w.webViewClient = object : WebViewClient() {
                 private var polling = false
                 override fun onPageFinished(v: WebView, u: String) {
-                    if (!polling) { polling = true; poll() }
+                    if (!polling && !cancelled.get()) { polling = true; poll() }
                 }
                 override fun onReceivedHttpError(v: WebView, req: WebResourceRequest, res: WebResourceResponse) {
                     // A challenge page arrives as 403 and then clears itself, so only note it
-                    if (req.isForMainFrame) failed = "the site answered ${res.statusCode}"
+                    if (req.isForMainFrame) failed.set("the site answered ${res.statusCode}")
                 }
-                override fun shouldOverrideUrlLoading(v: WebView, req: WebResourceRequest) = false
+                override fun shouldOverrideUrlLoading(v: WebView, req: WebResourceRequest) =
+                    req.url.scheme?.lowercase() !in ALLOWED_SCHEMES
             }
             w.loadUrl(url)
         }
 
         val settled = done.await(WAIT_MS, TimeUnit.MILLISECONDS)
-        main.post { view?.run { stopLoading(); destroy() } }
-        CookieManager.getInstance().flush()
-        return out ?: error(if (settled) "no page" else "the page never finished loading" + (failed?.let { " ($it)" } ?: ""))
+        cancelled.set(true)
+        main.post {
+            runCatching { CookieManager.getInstance().flush() }
+            view?.run { stopLoading(); destroy() }
+            view = null
+        }
+        return out.get() ?: error(if (settled) "no page" else "the page never finished loading" + (failed.get()?.let { " ($it)" } ?: ""))
     }
 }

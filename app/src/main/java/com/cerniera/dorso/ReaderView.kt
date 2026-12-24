@@ -156,9 +156,16 @@ class ReaderView(c: Context) : View(c) {
     var closed = false; private set
     private var wasOpen: Boolean? = null
     private var fromJacket = false
-    /** Jacket drawings by design, for the size on screen. */
+    private var slipJacket = false
+    /** Jacket drawings by design, for the size on screen (pre-warmed off the UI thread). */
     private val jackets = HashMap<Int, Bitmap>()
-    /** The design the cover is turning to, while it turns. */
+    private val jacketWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val jacketPending = HashSet<Int>()
+    @Volatile private var jacketGen = 0
+    private var jacketCacheKey = ""
+    private var endpaperBmp: Bitmap? = null
+    /** The design lying underneath while a cover turns, and the one being turned to. */
+    private var jacketUnder = -1
     private var jacketTo = -1
     /** Called when the cover's design changes, to save the read. */
     var onCover: (() -> Unit)? = null
@@ -520,7 +527,15 @@ class ReaderView(c: Context) : View(c) {
         val open = Hinge.unfolded(context)
         closed = !open
         wasOpen = open
-        jackets.clear()
+        val jr = jacketRect()
+        val jKey = "${article?.id}|${jr.width().toInt()}x${jr.height().toInt()}|${Kit.dark}|${((article?.progress ?: 0f) * 100).toInt()}"
+        if (jKey != jacketCacheKey) {
+            jacketCacheKey = jKey
+            jacketGen++
+            synchronized(jackets) { jackets.clear() }
+            synchronized(jacketPending) { jacketPending.clear() }
+        }
+        if (closed) warmJackets()
         record(colW, sizePx)
         invalidate()
         onShape?.invoke()
@@ -535,8 +550,7 @@ class ReaderView(c: Context) : View(c) {
 
     override fun onDraw(c: Canvas) {
         c.drawColor(Stock.GROUND)
-        if (!closed) { c.drawPaint(grain()); drawEdges(c) }
-        drawSpine(c)
+        if (!closed) { c.drawPaint(grain()); drawEdges(c); drawSpine(c) }
         when {
             slipA >= 0 -> drawSlip(c)
             leafA >= 0 -> drawTurn(c)
@@ -544,6 +558,13 @@ class ReaderView(c: Context) : View(c) {
             else -> { drawSpread(c, spread, 0f); drawHandles(c); drawLoupe(c) }
         }
         drawProgress(c)
+    }
+
+    override fun onDetachedFromWindow() {
+        settleNow()
+        plateWorker.shutdownNow()
+        jacketWorker.shutdownNow()
+        super.onDetachedFromWindow()
     }
 
     // ---- Paper
@@ -1183,14 +1204,16 @@ class ReaderView(c: Context) : View(c) {
     // ---- The leaf
 
     private val across get() = mode != Mode.STACK
+    private val turnAcross get() = closed || across
+    private val turnSplit get() = if (closed) jacketRect().left else split
 
     /** Places a leaf point (distance from the spine on the side it started, position along the spine) on the screen. */
     private val toScreen: (Float, Float, FloatArray) -> Unit = { u, v, out ->
         val d = sigma * u
-        if (across) { out[0] = split + d; out[1] = v } else { out[0] = v; out[1] = split + d }
+        if (turnAcross) { out[0] = turnSplit + d; out[1] = v } else { out[0] = v; out[1] = turnSplit + d }
     }
-    private fun frameU(x: Float, y: Float) = sigma * ((if (across) x else y) - split)
-    private fun frameV(x: Float, y: Float) = if (across) y else x
+    private fun frameU(x: Float, y: Float) = sigma * ((if (turnAcross) x else y) - turnSplit)
+    private fun frameV(x: Float, y: Float) = if (turnAcross) y else x
 
     /**
      * Prints both sides of the sheet between spread [a] and the next: its recto is [a]'s right page,
@@ -1268,10 +1291,24 @@ class ReaderView(c: Context) : View(c) {
     }
 
     /**
-     * The page before, swung back over the spine and laid on the page you're on (see [Swing]): its
-     * fore-edge has come [slipX] onto the page.
+     * The page before (or previous cover), swung back over the spine and laid on what's beneath
+     * (see [Swing]): its fore-edge has come [slipX] onto the page.
      */
     private fun drawSlip(c: Canvas) {
+        if (slipJacket) {
+            drawJacket(c, jacketUnder)
+            val r = jacketRect()
+            val p = swing.progressFor(slipX.coerceIn(0f, r.width()))
+            if (p <= 0f) return
+            c.save()
+            c.translate(r.left, r.top)
+            swing.gloss = if (Kit.dark) .28f else .18f
+            swing.drawShadow(c, p, Kit.dark)
+            swing.shape(p, Kit.dark)
+            swing.draw(c, if (Kit.dark) withAlpha(0xF3ECDD, .28f) else withAlpha(0x000000, .14f))
+            c.restore()
+            return
+        }
         val w = width.toFloat()
         slotAt(slipA + 1, 0)?.let { drawSlot(c, it, 0) }
         val p = swing.progressFor(slipX.coerceIn(0f, w))
@@ -1309,7 +1346,7 @@ class ReaderView(c: Context) : View(c) {
             addUpdateListener { slipX = from + (to - from) * (it.animatedValue as Float); invalidate() }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(an: Animator) {
-                    slipA = -1; slipAnim = null
+                    slipA = -1; slipJacket = false; slipAnim = null
                     invalidate()
                     if (landed) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 }
@@ -1323,14 +1360,19 @@ class ReaderView(c: Context) : View(c) {
     private fun drawTurn(c: Canvas) {
         val a = leafA
         // Beneath: this spread's left page, and the next one's right page (on one page, the page
-        // beneath; under the jacket, the page you were on)
-        if (fromJacket) drawJacket(c, jacketTo)
+        // beneath; under the jacket, the design waiting below)
+        if (fromJacket) drawJacket(c, jacketUnder)
         else if (mode == Mode.SINGLE) slotAt(a + 1, 0)?.let { drawSlot(c, it, 0) }
         else {
             slotAt(a, 0)?.let { drawSlot(c, it, 0) }
             slotAt(a + 1, 1)?.let { drawSlot(c, it, 1) }
         }
         leaf.shape(toScreen)
+        // The phone turned: the book stands small with room beside it, so a cover going over is seen
+        // past the spine. It fades as it goes behind the stack, rather than lying there and vanishing
+        val beside = fromJacket && jacketRect().left > 0f
+        val gone = if (beside) ((leaf.progress - .5f) / .45f).coerceIn(0f, 1f) else 0f
+        if (beside) c.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (255 * (1f - gone * gone * (3 - 2 * gone))).toInt())
         // A tissue is glassine: it catches more light and casts far less shadow than a page
         val t = leafTissue && !fromJacket
         leaf.gloss = if (t) (if (Kit.dark) .42f else .38f) else if (Kit.dark) .30f else .22f
@@ -1338,6 +1380,7 @@ class ReaderView(c: Context) : View(c) {
         leaf.draw(c)
         // The sheet's edge: lit at night, a hair darker by day, so it reads as paper over paper
         leaf.drawEdge(c, if (Kit.dark) withAlpha(0xF3ECDD, if (t) .16f else .28f) else withAlpha(0x000000, if (t) .06f else .10f), .9f * dp)
+        if (beside) c.restore()
     }
 
     /** Carries the hand to (u, v) in the leaf's frame, the corner rising by [arc] on the way. */
@@ -1369,7 +1412,7 @@ class ReaderView(c: Context) : View(c) {
         leafAnim?.run { removeAllListeners(); cancel() }
         leafAnim = null; leafA = -1; fromJacket = false
         slipAnim?.run { removeAllListeners(); cancel() }
-        slipAnim = null; slipA = -1
+        slipAnim = null; slipA = -1; slipJacket = false
         spring.stop(); leaf.speed = 0f
     }
 
@@ -1382,12 +1425,62 @@ class ReaderView(c: Context) : View(c) {
         else (height * .66f).let { bw -> RectF((width - bw) / 2, 0f, (width + bw) / 2, height.toFloat()) }
 
     private fun jacket(style: Int): Bitmap {
+        val idx = Math.floorMod(style, Jacket.names.size)
         val r = jacketRect(); val w = r.width().toInt().coerceAtLeast(1); val h = r.height().toInt().coerceAtLeast(1)
-        return jackets[style]?.takeIf { it.width == w && it.height == h }
-            ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { b ->
-                article?.let { Jacket.draw(Canvas(b), w, h, it, context, style) }
-                jackets[style] = b
+        synchronized(jackets) {
+            jackets[idx]?.takeIf { it.width == w && it.height == h }?.let { return it }
+        }
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val t0 = System.nanoTime()
+        article?.let { Jacket.draw(Canvas(b), w, h, it, context, idx) }
+        // Read by the emulator walk: only the first cover should ever be drawn while you wait
+        if (BuildConfig.DEBUG) android.util.Log.i("DorsoCover", "drawn on the spot: ${Jacket.names[idx]} in ${(System.nanoTime() - t0) / 1_000_000} ms")
+        synchronized(jackets) { jackets[idx] = b }
+        return b
+    }
+
+    /**
+     * Draws the cover on show and its neighbours (two each way) off the UI thread, so every swipe
+     * starts at full speed; covers further off are let go, so leafing through all of them never
+     * holds more than five at once.
+     */
+    private fun warmJackets() {
+        val a = article?.copy() ?: return
+        val r = jacketRect(); val w = r.width().toInt(); val h = r.height().toInt()
+        if (w < 2 || h < 2) return
+        val gen = jacketGen; val n = Jacket.names.size; val cur = style()
+        val near = intArrayOf(0, 1, -1, 2, -2).map { Math.floorMod(cur + it, n) }
+        synchronized(jackets) { jackets.keys.retainAll(near.toSet()) }
+        for (idx in near) {
+            val ready = synchronized(jackets) { jackets[idx]?.let { it.width == w && it.height == h } == true }
+            if (ready || !synchronized(jacketPending) { jacketPending.add(idx) }) continue
+            runCatching {
+                jacketWorker.execute {
+                    val b = if (gen != jacketGen) null else runCatching {
+                        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { Jacket.draw(Canvas(it), w, h, a, context, idx) }
+                    }.getOrNull()
+                    if (gen == jacketGen) {
+                        synchronized(jacketPending) { jacketPending.remove(idx) }
+                        if (b != null) synchronized(jackets) { if (idx !in jackets) jackets[idx] = b }
+                    }
+                }
             }
+        }
+    }
+
+    /** Cached Visconti-green endpaper lattice for the inside of the turning cover. */
+    private fun endpaper(w: Int, h: Int): Bitmap {
+        endpaperBmp?.takeIf { it.width == w && it.height == h }?.let { return it }
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        Canvas(b).apply {
+            drawColor(Kit.Fixed.VISCONTI_GREEN)
+            val l = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(Kit.Fixed.CHAMPAGNE and 0xFFFFFF, .12f); strokeWidth = dp * .8f }
+            val step = 18f * dp
+            var k = -h.toFloat()
+            while (k < w + h) { drawLine(k, 0f, k + h, h.toFloat(), l); drawLine(k + h, 0f, k, h.toFloat(), l); k += step }
+        }
+        endpaperBmp = b
+        return b
     }
 
     private fun drawJacket(c: Canvas, style: Int) {
@@ -1401,40 +1494,47 @@ class ReaderView(c: Context) : View(c) {
     }
 
     /**
-     * The cover as the leaf: the jacket printed on its front, the endpaper inside, and beneath it
-     * the next design ([to]), as if leafing through a stack of covers.
+     * The cover turning forward on [Leaf]: the current jacket on its front, the cached Visconti
+     * endpaper inside, and the next design ([to]) waiting underneath.
      */
-    private fun beginJacket(to: Int) {
-        fromJacket = true; sigma = 1; leafA = spread; jacketTo = to
-        leaf.size(width.toFloat(), height.toFloat())
-        val w = width.coerceAtLeast(1); val h = height.coerceAtLeast(1)
-        val inside = versoBmp?.takeIf { it.width == w && it.height == h } ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        versoBmp = inside
-        Canvas(inside).apply {
-            // Endpaper: Visconti green, a fine champagne lattice
-            drawColor(Kit.Fixed.VISCONTI_GREEN)
-            val l = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(Kit.Fixed.CHAMPAGNE and 0xFFFFFF, .12f); strokeWidth = dp * .8f }
-            val step = 18f * dp
-            var k = -h.toFloat()
-            while (k < w + h) { drawLine(k, 0f, k + h, h.toFloat(), l); drawLine(k + h, 0f, k, h.toFloat(), l); k += step }
-        }
-        val front = versoFront?.takeIf { it.width == w && it.height == h } ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        versoFront = front
-        Canvas(front).apply { drawColor(Stock.GROUND); drawJacket(this, style()) }
-        leaf.front = front; leaf.back = inside
+    private fun beginJacket(from: Int, to: Int) {
+        fromJacket = true; slipJacket = false; sigma = 1; leafA = spread
+        jacketUnder = to; jacketTo = to
+        val r = jacketRect()
+        val w = r.width().toInt().coerceAtLeast(1); val h = r.height().toInt().coerceAtLeast(1)
+        leaf.size(r.width(), r.height())
+        leaf.front = jacket(from)
+        leaf.back = endpaper(w, h)
         leaf.shaders()
     }
-    private var versoFront: Bitmap? = null
 
-    /** The next (or previous) design, turned to by a tap of a key or a swipe that ends as a flick. */
+    /**
+     * The previous cover ([to]) swinging smoothly back over the left hinge edge onto [from],
+     * matching the fluid single-page back-swing inside the book.
+     */
+    private fun beginJacketSlip(from: Int, to: Int, holdV: Float = height * .72f) {
+        slipJacket = true; fromJacket = false; slipA = spread; slipX = 0f
+        jacketUnder = from; jacketTo = to
+        swing.set(jacket(to), holdV)
+    }
+
+    /** The next (or previous) design, turned to by a flick or key with the same cadence as book pages. */
     private fun changeCover(dir: Int) {
-        val to = Math.floorMod(style() + dir, Jacket.names.size)
+        val cur = style()
+        val to = Math.floorMod(cur + dir, Jacket.names.size)
         settleNow()
-        if (width > height) { setCover(to); return }      // turned: the book stands small; it simply changes
-        beginJacket(to)
-        leaf.take(leaf.len, leaf.breadth * .8f)
+        val quick = concentrato()
+        val ms = if (quick) 260L else 520L
+        setCover(to)
         paper?.cover()
-        sweep(-leaf.grabU, leaf.grabV, arc = leaf.breadth * .07f, ms = 760L, landed = true) { setCover(to); fromJacket = false }
+        if (dir < 0) {
+            beginJacketSlip(cur, to, height * .72f)
+            slide(jacketRect().width(), ms, landed = true)
+        } else {
+            beginJacket(cur, to)
+            leaf.take(leaf.len, leaf.breadth * .8f)
+            sweep(-leaf.grabU, leaf.grabV, arc = leaf.breadth * .08f, ms = ms, landed = true) { fromJacket = false }
+        }
     }
 
     /**
@@ -1442,20 +1542,21 @@ class ReaderView(c: Context) : View(c) {
      * beneath, and settles back, while the activity says to unfold to read.
      */
     private fun peek() {
-        if (leafA >= 0 || width > height) return
+        if (leafA >= 0 || slipA >= 0) return
         settleNow()
-        beginJacket(Math.floorMod(style() + 1, Jacket.names.size))
+        val cur = style()
+        beginJacket(cur, Math.floorMod(cur + 1, Jacket.names.size))
         leaf.take(leaf.len, leaf.breadth * .82f)
         val u0 = leaf.grabU; val v0 = leaf.grabV
         paper?.fold()
         leafAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 900
+            duration = 820
             interpolator = android.view.animation.LinearInterpolator()
             addUpdateListener {
                 val t = it.animatedValue as Float
                 // Up quickly, a breath at the top, down softly
                 val k = if (t < .35f) Kit.ease.getInterpolation(t / .35f) else 1f - Kit.ease.getInterpolation(((t - .45f) / .55f).coerceIn(0f, 1f))
-                leaf.hold(u0 - leaf.len * .36f * k, v0 - leaf.breadth * .04f * k)
+                leaf.hold(u0 - leaf.len * .34f * k, v0 - leaf.breadth * .04f * k)
                 invalidate()
             }
             addListener(object : AnimatorListenerAdapter() { override fun onAnimationEnd(an: Animator) { leafA = -1; fromJacket = false; invalidate() } })
@@ -1464,8 +1565,8 @@ class ReaderView(c: Context) : View(c) {
     }
 
     private fun setCover(to: Int) {
-        article?.cover = to
-        onCover?.invoke(); record(); invalidate()
+        article?.cover = Math.floorMod(to, Jacket.names.size)
+        onCover?.invoke(); warmJackets(); record(); invalidate()
     }
 
     // ---- Selecting and marking
@@ -1973,8 +2074,8 @@ class ReaderView(c: Context) : View(c) {
     private var pulling = false
     private var velocity: VelocityTracker? = null
 
-    private fun along(e: MotionEvent) = if (across) e.x else e.y
-    private fun along(e: MotionEvent, h: Int) = if (across) e.getHistoricalX(h) else e.getHistoricalY(h)
+    private fun along(e: MotionEvent) = if (turnAcross) e.x else e.y
+    private fun along(e: MotionEvent, h: Int) = if (turnAcross) e.getHistoricalX(h) else e.getHistoricalY(h)
 
     private val trail = FloatArray(8); private val trailT = LongArray(8); private var trailN = 0
     private fun note(pos: Float, t: Long) { val i = trailN % 8; trail[i] = pos; trailT[i] = t; trailN++ }
@@ -1987,7 +2088,7 @@ class ReaderView(c: Context) : View(c) {
         val dt = (tEnd - trailT[first]) / 1000f
         return if (dt <= 0f) 0f else (trail[last] - trail[first]) / dt
     }
-    private fun acrossOf(e: MotionEvent) = if (across) e.y else e.x
+    private fun acrossOf(e: MotionEvent) = if (turnAcross) e.y else e.x
 
     /**
      * Only the page under the hand turns, as in a book: on an open spread the right page (the lower,
@@ -2002,8 +2103,19 @@ class ReaderView(c: Context) : View(c) {
 
     private fun startDrag(e: MotionEvent, dir: Int): Boolean {
         if (closed) {
-            if (width > height) { changeCover(dir); return false }
-            settleNow(); beginJacket(Math.floorMod(style() + dir, Jacket.names.size))
+            val cur = style()
+            val to = Math.floorMod(cur + dir, Jacket.names.size)
+            settleNow()
+            pulling = dir < 0
+            if (pulling) {
+                // Pulling right brings the previous cover smoothly over the spine, as inside the book
+                beginJacketSlip(cur, to, downY)
+                dragging = true
+                parent?.requestDisallowInterceptTouchEvent(true)
+                follow(e)
+                return true
+            }
+            beginJacket(cur, to)
             leaf.take(max(frameU(downX, downY), leaf.len * .3f), frameV(downX, downY))
             dragging = true
             parent?.requestDisallowInterceptTouchEvent(true)
@@ -2036,7 +2148,12 @@ class ReaderView(c: Context) : View(c) {
     }
 
     private fun follow(e: MotionEvent) {
-        if (pulling) { slipX = (e.x - downX).coerceIn(0f, width.toFloat()); invalidate(); return }
+        if (pulling) {
+            val maxW = if (slipJacket) jacketRect().width() else width.toFloat()
+            slipX = (e.x - downX).coerceIn(0f, maxW)
+            invalidate()
+            return
+        }
         spring.aim(frameU(e.x, e.y), frameV(e.x, e.y), Rate.HAND)
     }
 
@@ -2101,33 +2218,38 @@ class ReaderView(c: Context) : View(c) {
             pulling = false
             velocity?.computeCurrentVelocity(1000)
             val vx = velocity?.xVelocity?.takeIf { kotlin.math.abs(it) > 1f } ?: trailSpeed()
-            val fast = 380f * dp
-            val w = width.toFloat()
-            val come = when { vx > fast -> true; vx < -fast -> false; else -> slipX > w * .25f }
-            if (come) { val quick = concentrato(); spread = slipA; moved(); turnSound(quick) }
+            val fast = 340f * dp
+            val w = (if (slipJacket) jacketRect().width() else width.toFloat()).coerceAtLeast(1f)
+            val come = when { vx > fast -> true; vx < -fast -> false; else -> slipX > w * .24f }
             val rest = if (come) 1f - slipX / w else slipX / w
-            slide(if (come) w else 0f, (180 + 380 * rest).toLong(), landed = come)
+            // Faster flicks settle briskly; gentle drags land softly
+            val boost = (kotlin.math.abs(vx) / (1800f * dp)).coerceIn(0f, .45f)
+            val ms = ((160 + 340 * rest) * (1f - boost)).toLong().coerceAtLeast(130L)
+            if (slipJacket) {
+                if (come) { concentrato(); setCover(jacketTo); paper?.cover() }
+                slide(if (come) w else 0f, ms, landed = come)
+                return
+            }
+            if (come) { val quick = concentrato(); spread = slipA; moved(); turnSound(quick) }
+            slide(if (come) w else 0f, ms, landed = come)
             return
         }
         val vt = velocity
         vt?.computeCurrentVelocity(1000)
-        val tracked = vt?.let { if (across) it.xVelocity else it.yVelocity } ?: 0f
+        val tracked = vt?.let { if (turnAcross) it.xVelocity else it.yVelocity } ?: 0f
         val v = sigma * (if (kotlin.math.abs(tracked) > 1f) tracked else trailSpeed())
-        val fast = 380f * dp
+        val fast = 340f * dp
         // Carried towards the spine and past it, or flicked that way, it goes over; else it settles back
-        // On one page the spine is the screen's edge, out of reach: past the middle is far enough
-        val halfway = if (mode != Mode.SINGLE) .5f else .3f
+        // On one page (or a shut cover) the spine is the edge: past 28% is natural and effortless
+        val halfway = if (!fromJacket && mode != Mode.SINGLE) .5f else .28f
         // Judge by where the finger let go, not where the sheet has reached: it trails the hand by
         // a little, and a quick flick lets go before it catches up
         val reached = ((leaf.grabU - spring.tu) / (2 * leaf.grabU)).coerceIn(0f, 1f)
         val over = when { v < -fast -> true; v > fast -> false; else -> max(reached, leaf.progress) > halfway }
         if (fromJacket) {
-            if (over) paper?.cover()
-            val to = jacketTo
-            fall(over, v, landed = over) {
-                if (over) setCover(to)
-                fromJacket = false
-            }
+            // Commit immediately (matching inside-the-book turns) so rapid consecutive swipes never drop a cover
+            if (over) { concentrato(); setCover(jacketTo); paper?.cover() }
+            fall(over, v, landed = over) { fromJacket = false }
             return
         }
         val a = leafA
@@ -2142,7 +2264,7 @@ class ReaderView(c: Context) : View(c) {
      * softer spring lays it down, over or back, settling with a breath of give rather than stopping.
      */
     private fun fall(over: Boolean, v: Float, landed: Boolean, done: (() -> Unit)? = null) {
-        val vel = velocity?.let { if (across) it.yVelocity else it.xVelocity } ?: 0f
+        val vel = velocity?.let { if (turnAcross) it.yVelocity else it.xVelocity } ?: 0f
         spring.vu = v.coerceIn(-9000f * dp / 2.75f, 9000f * dp / 2.75f)
         spring.vv = vel * .2f
         spring.aim(if (over) -leaf.grabU else leaf.grabU, leaf.grabV, Rate.FALL, .82f) {
@@ -2253,7 +2375,7 @@ class ReaderView(c: Context) : View(c) {
         velocity?.addMovement(e)
         // Our own short record of where the finger was, for the flick's speed when the tracker has none
         for (h in 0 until e.historySize) note(along(e, h), e.getHistoricalEventTime(h))
-        note(if (across) e.x else e.y, e.eventTime)
+        note(along(e), e.eventTime)
         // A finger on a page's top outer corner, moving in and down, folds the corner
         if (cornerSide >= 0 && !dragging) {
             val k = corner(cornerSide)
@@ -2273,10 +2395,10 @@ class ReaderView(c: Context) : View(c) {
             }
         }
         if (!dragging && e.actionMasked == MotionEvent.ACTION_MOVE) {
-            val d = along(e) - (if (across) downX else downY)
-            val side = acrossOf(e) - (if (across) downY else downX)
-            // Not from the top edge: that's Giulietta's
-            if (abs(d) > slop && abs(d) > abs(side) * 1.2f && downY > height * .1f && startDrag(e, if (d < 0) 1 else -1)) {
+            val d = along(e) - (if (turnAcross) downX else downY)
+            val side = acrossOf(e) - (if (turnAcross) downY else downX)
+            // Not from the top edge when open: that's Giulietta's
+            if (abs(d) > slop && abs(d) > abs(side) * 1.2f && (closed || downY > height * .1f) && startDrag(e, if (d < 0) 1 else -1)) {
                 gestures.onTouchEvent(MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL })
             }
         }
@@ -2298,6 +2420,7 @@ class ReaderView(c: Context) : View(c) {
 
     private fun record(colW: Int = lastCol, sizePx: Float = lastSize) {
         lastCol = colW; lastSize = sizePx
+        if (!BuildConfig.DEBUG) return
         val lay = layout ?: return
         val sample = text.toString().let { it.substring(min(it.length, 400), min(it.length, 2400)) }
         val avg = if (sample.isEmpty()) 1f else paint.measureText(sample) / sample.length

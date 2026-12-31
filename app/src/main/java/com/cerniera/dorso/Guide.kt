@@ -29,6 +29,7 @@ object Guide {
         Step("Pull the ribbon", "The ribbon at the top of the spine: pull it down, or tap it, for type size, paper, marks and settings. Tapping the top of a page does the same; the settings are on the shelf too.", ::ribbon),
         Step("Hold a word", "Press and hold a word to select it; keep your finger down to take more, word by word. Tap the selection to widen it to the sentence, tap again for the paragraph. Drag a handle from anywhere near it; a loupe shows the words.", ::select),
         Step("Mark a passage", "Highlight or underline in pencil. Tap a marked passage: a lit Highlight or Underline rubs that mark out, Remove rubs out both. Select part of a mark to erase just that part.", ::marks),
+        Step("Follow a link", "A small number in the outer margin is a link in the line beside it. Tap it to see where it goes, then shelve it in Dorso, open it or copy it. The ribbon's Marks lists them all.", ::links),
         Step("Fold a corner", "Draw a page's top corner in and down to fold it, for want of a bookmark. Tap the fold to smooth it out.", ::corner),
         Step("Back to the shelf", "Tap the spine, or Back. Fold the phone shut and the book shows its cover; swipe the cover for another design.", ::spine),
     )
@@ -151,6 +152,25 @@ object Guide {
         while (x < x1) { x = minOf(x1, x + 8 * dp); path.lineTo(x, y2 + 5 * dp + (if (k++ % 2 == 0) .5f else -.4f) * dp) }
         c.drawPath(path, p)
         p.style = Paint.Style.FILL
+    }
+
+    private fun links(c: Canvas, r: RectF, dp: Float) {
+        page(c, r)
+        val x1 = r.right - 30 * dp; val y = r.top + 26 * dp
+        lines(c, r.left + 12 * dp, x1, r.top + 14 * dp, 12 * dp, 5, dp, .26f)
+        // The linked words lit, and their number in the margin under the fingertip
+        val x0 = x1 - 30 * dp
+        p.color = withAlpha(Stock.ACCENT and 0xFFFFFF, .3f); c.drawRect(x0 - 2 * dp, y - 6 * dp, x1 + 2 * dp, y + 5 * dp, p)
+        p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND; p.strokeWidth = 2.6f * dp; p.color = Stock.INK
+        c.drawLine(x0, y, x1, y, p); p.style = Paint.Style.FILL
+        finger(c, r.right - 14 * dp, y, dp)
+        p.color = Stock.INK; p.textSize = 10f * dp; p.textAlign = Paint.Align.CENTER
+        c.drawText("3", r.right - 14 * dp, y + 3.6f * dp, p)
+        // The slip that says where it goes
+        val s = RectF(r.left + 22 * dp, y + 14 * dp, r.right - 8 * dp, y + 40 * dp)
+        p.color = Kit.RAISED; c.drawRoundRect(s, 7 * dp, 7 * dp, p)
+        p.color = withAlpha(Kit.INK and 0xFFFFFF, .6f); c.drawRoundRect(RectF(s.left + 8 * dp, s.top + 7 * dp, s.left + 40 * dp, s.top + 9.5f * dp), 1.2f * dp, 1.2f * dp, p)
+        p.color = Stock.ACCENT; c.drawRoundRect(RectF(s.left + 8 * dp, s.bottom - 10 * dp, s.left + 24 * dp, s.bottom - 5 * dp), 2.5f * dp, 2.5f * dp, p)
     }
 
     private fun corner(c: Canvas, r: RectF, dp: Float) {

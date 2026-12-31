@@ -205,6 +205,7 @@ class ReaderView(c: Context) : View(c) {
     private val restoreChrome = Runnable { fadeChrome(1f, Kit.SETTLE) }
 
     fun show(a: Article, plate: Int = -1) {
+        if (article?.id != a.id || article?.linked != a.linked) closeLink()
         // The same read shown again (a new paper, a new light) keeps a plate that was open
         if (article?.id != a.id) held = null
         article = a
@@ -235,6 +236,12 @@ class ReaderView(c: Context) : View(c) {
     private fun build(a: Article): CharSequence {
         val sb = SpannableStringBuilder()
         capAt = -1; capLetter = ""; capLead = ""
+        val led = ArrayList<Ref>()
+        /** A block's links, its words set from [at]; [cut] letters were taken off its head (a drop cap). */
+        fun lead(b: Block, at: Int, cut: Int = 0) = b.links.forEach { l ->
+            val st = (at + l.start - cut).coerceIn(at, sb.length); val en = (at + l.end - cut).coerceIn(st, sb.length)
+            if (l.end <= b.text.length) led += Ref(led.size + 1, st, max(en, st + 1).coerceAtMost(sb.length), l.url, b.text.substring(l.start, l.end))
+        }
         val ents = ArrayList<IntArray>(); val secs = ArrayList<Pair<Int, String>>()
         fun span(o: Any, from: Int) = sb.setSpan(o, from, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         // Sizes are set relative to the body (RelativeSizeSpan-like, via AbsoluteSizeSpan on dip), applied at layout
@@ -262,7 +269,7 @@ class ReaderView(c: Context) : View(c) {
                 Block.HEAD -> {
                     s = sb.length; sb.append('\n'); span(Rel(.6f), s)
                     secs += sb.length to b.text
-                    s = sb.length; sb.append(b.text).append('\n')
+                    s = sb.length; sb.append(b.text).append('\n'); lead(b, s)
                     span(TypefaceSpan(Kit.sans(context, 560)), s); span(Rel(1.1f), s)
                     indent = false
                 }
@@ -282,13 +289,13 @@ class ReaderView(c: Context) : View(c) {
                     indent = false
                 }
                 Block.QUOTE -> {
-                    s = sb.length; sb.append(b.text).append('\n')
+                    s = sb.length; sb.append(b.text).append('\n'); lead(b, s)
                     span(Margin(1.4f, 1.4f), s); span(ForegroundColorSpan(Stock.MUTED), s)
                     indent = false
                 }
                 else -> if (isCaption(b.text)) {
                     // A photograph's caption, its picture left behind: set small, slanted and quiet
-                    s = sb.length; sb.append(b.text).append('\n')
+                    s = sb.length; sb.append(b.text).append('\n'); lead(b, s)
                     span(Rel(.8f), s); span(Slant(), s); span(ForegroundColorSpan(Stock.MUTED), s)
                     indent = false
                 } else if (!opened && b.text.firstOrNull()?.isLetterOrDigit() == true && b.text.length > 120) {
@@ -296,23 +303,23 @@ class ReaderView(c: Context) : View(c) {
                     opened = true
                     s = sb.length
                     val rest = b.text.substring(1)
-                    val lead = Regex("""^\S*(\s+\S+){0,3}""").find(rest)?.value.orEmpty()
+                    val first = Regex("""^\S*(\s+\S+){0,3}""").find(rest)?.value.orEmpty()
                     capAt = s; capLetter = b.text.substring(0, 1)
-                    capLead = if (lead.uppercase().length == lead.length) lead else lead.uppercase()
-                    sb.append(lead.uppercase())
+                    capLead = if (first.uppercase().length == first.length) first else first.uppercase()
+                    sb.append(first.uppercase())
                     span(Rel(.84f), s); span(Spacing(.07f), s)
-                    sb.append(rest.substring(lead.length)).append('\n')
+                    sb.append(rest.substring(first.length)).append('\n'); lead(b, s, cut = 1)
                     span(DropCap(b.text.substring(0, 1)), s)
                     indent = true
                 } else {
-                    s = sb.length; sb.append(b.text).append('\n')
+                    s = sb.length; sb.append(b.text).append('\n'); lead(b, s)
                     if (indent) span(Margin(1.4f, 0f), s)
                     indent = true
                 }
             }
         }
         plateAt = at.toIntArray(); plateFront = front.toBooleanArray()
-        entries = ents; sections = secs
+        entries = ents; sections = secs; refs = led
         return sb
     }
 
@@ -539,6 +546,8 @@ class ReaderView(c: Context) : View(c) {
         record(colW, sizePx)
         invalidate()
         onShape?.invoke()
+        // A note left open through a fold, a turn or a new type size: its slip goes with its number
+        if (openLink >= 0) post { if (openLink >= 0) { if (linkSide(openLink) >= 0) tellLink() else closeLink() } }
     }
 
     /** Called after every new cut of the pages: a fold, a turn, a new window or type size. */
@@ -669,6 +678,7 @@ class ReaderView(c: Context) : View(c) {
         drawNotes(c, lay, first, last)
         lay.draw(c)
         c.restore()
+        drawLinks(c, page, side)
         drawEar(c, page, side)
         if (chromeAlpha <= 0.01f) return
         // Running head: the site on the left page, the title on the right (or the title alone)
@@ -689,6 +699,142 @@ class ReaderView(c: Context) : View(c) {
         chrome.letterSpacing = .04f
         chrome.textSize = 11.5f * dp * resources.configuration.fontScale
         c.drawText("${page + 1}", r.centerX(), r.bottom + 26f * dp, chrome)
+    }
+
+    // ---- Postille: the article's links, numbered in the outer margin (31 Dec 2026)
+    //
+    // The text carries no sign of a link: its number stands beside it, in the margin's own quiet ink,
+    // on the baseline of the line the link starts on. Where one line holds several, the numbers step
+    // down the margin and a hairline leads each back to its line. Touch a number and the words it
+    // belongs to light up on the page. The numbers fall away with the running heads in a fast turn
+    // (Concentrato), and are printed on the leaf, so they turn with it.
+
+    /** A link as set: its number, the characters it lies over, where it goes, and its words as written. */
+    class Ref(val n: Int, val start: Int, val end: Int, val url: String, val words: String)
+    var refs: List<Ref> = emptyList(); private set
+
+    /** The note open: the link, the lines its words stand on (in this view), and whether it's in the left margin. */
+    class OpenLink(val ref: Ref, val box: RectF, val left: Boolean)
+    /** Called when a note is opened (or moves, in a new shape), and with null when it goes. */
+    var onLink: ((OpenLink?) -> Unit)? = null
+    private var openLink = -1
+    private var litK = 0f
+    private var litAnim: ValueAnimator? = null
+
+    private class Num(val i: Int, val x: Float, val y: Float, val lineY: Float, val size: Float, val w: Float)
+    private val num = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { isSubpixelText = true; fontFeatureSettings = "lnum, tnum" }
+
+    /** The numbers beside [page], lying on [side]: x is their edge nearest the text, y their baseline. */
+    private fun numbers(page: Int, side: Int): List<Num> {
+        val lay = layout ?: return emptyList()
+        if (refs.isEmpty()) return emptyList()
+        val from = pageStart(page); val to = pageEnd(page)
+        val on = refs.indices.filter { refs[it].start in from until to }
+        if (on.isEmpty()) return emptyList()
+        val r = textRects[side]; val area = pageArea(side)
+        val left = mode == Mode.SIDE && side == 0
+        val margin = if (left) r.left - area.left else area.right - r.right
+        val gap = min(13f * dp, margin * .3f)
+        val size = (paint.textSize * .62f).coerceIn(10.5f * dp, 16f * dp)
+        val top = lay.getLineTop(starts[page])
+        val want = FloatArray(on.size) { k -> r.top + lay.getLineBaseline(lay.getLineForOffset(refs[on[k]].start)) - top }
+        val ys = Postille.place(want, max(size * 1.55f, 17f * dp), r.top + size, r.bottom)
+        num.typeface = Kit.sans(context, 500); num.letterSpacing = .04f
+        return on.mapIndexed { k, i ->
+            // Three figures in a narrow margin are set smaller rather than run off the page
+            num.textSize = size
+            val room = margin - gap - 3f * dp; val w0 = num.measureText("${refs[i].n}")
+            val fit = if (w0 > room) size * room / w0 else size
+            Num(i, if (left) r.left - gap else r.right + gap, ys[k], want[k], fit, min(w0, room))
+        }
+    }
+
+    private fun drawLinks(c: Canvas, page: Int, side: Int) {
+        if (chromeAlpha <= .01f) return
+        val r = textRects[side]; val left = mode == Mode.SIDE && side == 0
+        for (m in numbers(page, side)) {
+            val lit = m.i == openLink
+            num.typeface = Kit.sans(context, if (lit) 650 else 500); num.letterSpacing = .04f; num.textSize = m.size
+            num.textAlign = if (left) Paint.Align.RIGHT else Paint.Align.LEFT
+            num.color = withAlpha((if (lit) Stock.ACCENT else Stock.MUTED) and 0xFFFFFF, chromeAlpha)
+            c.drawText("${refs[m.i].n}", m.x, m.y, num)
+            if (abs(m.y - m.lineY) > 2f * dp) {
+                // Moved off its own line by its neighbours: a hairline leads it back
+                line.strokeWidth = max(1f, .7f * dp)
+                line.color = withAlpha((if (lit) Stock.ACCENT else Stock.MUTED) and 0xFFFFFF, .6f * chromeAlpha)
+                val k = if (left) -1f else 1f; val edge = if (left) r.left else r.right
+                c.drawLine(edge + 2f * dp * k, m.lineY - m.size * .1f, m.x - 2f * dp * k, m.y - m.size * .36f, line)
+            }
+        }
+    }
+
+    /** The side whose page holds link [i] on this spread, or -1. */
+    private fun linkSide(i: Int): Int {
+        if (closed) return -1
+        val ref = refs.getOrNull(i) ?: return -1
+        return (0..1).firstOrNull { s -> pageOnSide(s)?.let { ref.start >= pageStart(it) && ref.start < pageEnd(it) } == true } ?: -1
+    }
+
+    /**
+     * The note under a fingertip at (x, y): the nearest number within 24 dp up or down, anywhere
+     * across a band at least 48 dp wide from the page's margin. [margin]: only off the text itself.
+     */
+    private fun linkAt(x: Float, y: Float, margin: Boolean): Int {
+        if (closed || leafA >= 0 || slipA >= 0) return -1
+        var best = -1; var bestD = 24f * dp
+        for (side in 0..1) {
+            val page = pageOnSide(side) ?: continue
+            val r = textRects[side]; val area = pageArea(side)
+            val left = mode == Mode.SIDE && side == 0
+            val edge = if (left) r.left else r.right
+            val out = if (left) max(area.left, edge - 72f * dp) else min(area.right, edge + 72f * dp)
+            val inner = if (margin) edge else if (left) max(edge, out + 48f * dp) else min(edge, out - 48f * dp)
+            if (x < min(out, inner) || x > max(out, inner)) continue
+            for (m in numbers(page, side)) {
+                val d = abs(y - (m.y - m.size * .35f))
+                if (d < bestD) { bestD = d; best = m.i }
+            }
+        }
+        return best
+    }
+
+    private fun touchLink(i: Int) {
+        openLink = i
+        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        litAnim?.cancel()
+        litAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = Kit.QUICK; interpolator = Kit.ease
+            addUpdateListener { litK = it.animatedValue as Float; invalidate() }
+            start()
+        }
+        tellLink()
+    }
+
+    private fun tellLink() {
+        val lay = layout ?: return
+        val ref = refs.getOrNull(openLink) ?: return
+        val side = linkSide(openLink); if (side < 0) return
+        val page = pageOnSide(side) ?: return
+        val r = textRects[side]; val top = lay.getLineTop(starts[page])
+        val l0 = lay.getLineForOffset(ref.start); val l1 = lay.getLineForOffset(max(ref.start, ref.end - 1)).coerceAtMost(lastLine(page))
+        record()
+        onLink?.invoke(OpenLink(ref, RectF(r.left, r.top + lay.getLineTop(l0) - top, r.right, r.top + lay.getLineBottom(l1) - top), mode == Mode.SIDE && side == 0))
+    }
+
+    /** Puts the open note away, if one is. */
+    fun closeLink() {
+        if (openLink < 0) return
+        openLink = -1; litAnim?.cancel(); litK = 0f
+        record(); invalidate()
+        onLink?.invoke(null)
+    }
+
+    /** Turns to link [i] (from the list under Marks) and opens its note. */
+    fun goToLink(i: Int) {
+        val ref = refs.getOrNull(i) ?: return
+        closeLink()
+        goTo(ref.start)
+        post { if (linkSide(i) >= 0) touchLink(i) }
     }
 
     // ---- Tavole: plates on leaves of their own (12 Dec 2026)
@@ -1128,6 +1274,7 @@ class ReaderView(c: Context) : View(c) {
     /** Opens the book at [off] (a mark), as if you'd turned to it. */
     fun goTo(off: Int) {
         settleNow()
+        closeLink()
         offset = off
         held = null
         relayout()
@@ -1149,6 +1296,7 @@ class ReaderView(c: Context) : View(c) {
     fun turn(dir: Int): Boolean {
         if (closed) { changeCover(dir); return true }
         if (hasSelection) clearSelection()
+        closeLink()
         settleNow()
         val target = spread + dir
         if (target < 0 || target >= spreads.size) return false
@@ -1656,6 +1804,7 @@ class ReaderView(c: Context) : View(c) {
     private fun beginSelect(x: Float, y: Float): Boolean {
         if (closed || leafA >= 0 || slipA >= 0 || !onText(x, y)) return false
         val off = offsetAt(x, y) ?: return false
+        closeLink()
         marked(off)?.let { r -> select(r[0], r[1]); level = 0; publish(); performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); return true }
         val w = wordAround(off) ?: return false
         probe(x, y, w)
@@ -1933,7 +2082,9 @@ class ReaderView(c: Context) : View(c) {
         var end = lay.getPrimaryHorizontal(ve)
         if (ve == le && t[le - 1].isLetter() && t[le].isLetter()) end += lay.paint.measureText("-")
         val gap = lay.width - end
-        if (gap < .5f * dp || gap > lay.width * .5f) 0f else gap / spaces
+        // Squeezed as well as stretched (31 Dec 2026): to fit one more word the breaker may set a line
+        // a little tight, and the layout's measure then runs past the margin the print stops at
+        if (abs(gap) < .5f * dp || gap > lay.width * .5f || gap < -lay.width * .15f) 0f else gap / spaces
     }
 
     /** Where offset [off] sits along its line, justification included. */
@@ -1989,6 +2140,17 @@ class ReaderView(c: Context) : View(c) {
             segments(lay, max(beckonS, from), min(beckonE, to)) { ln, x0, x1 ->
                 val base = lay.getLineBaseline(ln).toFloat()
                 c.drawRoundRect(x0 - 3f * dp, base + fm.ascent * 1.0f, x1 + 3f * dp, base + fm.descent * 1.35f, 3f * dp, 3f * dp, ink)
+            }
+        }
+        refs.getOrNull(openLink)?.takeIf { litK > 0f && it.end > from && it.start < to }?.let { ref ->
+            // Postille: the words whose note is open, lit, with a fine rule beneath
+            segments(lay, max(ref.start, from), min(ref.end, to)) { ln, x0, x1 ->
+                val base = lay.getLineBaseline(ln).toFloat()
+                ink.style = Paint.Style.FILL
+                ink.color = withAlpha(Stock.ACCENT and 0xFFFFFF, litK * (if (Kit.dark) .26f else .20f))
+                c.drawRoundRect(x0 - 2f * dp, base + fm.ascent * .92f, x1 + 2f * dp, base + fm.descent * 1.2f, 2.5f * dp, 2.5f * dp, ink)
+                ink.color = withAlpha(Stock.ACCENT and 0xFFFFFF, litK)
+                c.drawRect(x0, base + fm.descent * .62f, x0 + (x1 - x0) * litK, base + fm.descent * .62f + max(1f, 1f * dp), ink)
             }
         }
         if (hasSelection && selEnd > from && selStart < to) {
@@ -2132,6 +2294,7 @@ class ReaderView(c: Context) : View(c) {
         val target = spread + dir
         if (target < 0 || target >= spreads.size) return false
         if (hasSelection) clearSelection()
+        closeLink()
         settleNow()
         pulling = mode == Mode.SINGLE && dir < 0
         if (pulling) {
@@ -2305,6 +2468,12 @@ class ReaderView(c: Context) : View(c) {
         override fun onDown(e: MotionEvent) = true
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             val w = width.toFloat(); val h = height.toFloat()
+            // A note open: a tap on another number goes to that one, anywhere else puts it away
+            if (openLink >= 0) {
+                val i = linkAt(e.x, e.y, margin = false)
+                if (i >= 0 && i != openLink) touchLink(i) else closeLink()
+                return true
+            }
             // A selection showing: a tap on it brings its bar back, anywhere else lets it go
             if (hasSelection) {
                 val off = if (onText(e.x, e.y)) offsetAt(e.x, e.y) else null
@@ -2313,12 +2482,16 @@ class ReaderView(c: Context) : View(c) {
             }
             if (tapOnEar(e.x, e.y)) return true
             if (closed) { onShutTap?.invoke(); peek(); return true }
+            // A number in the margin, before the page's own edges are read
+            linkAt(e.x, e.y, margin = true).let { if (it >= 0) { touchLink(it); return true } }
             // A tap on a highlighted or underlined passage takes it up, to look it up or rub it out
             if (onText(e.x, e.y)) offsetAt(e.x, e.y)?.let { marked(it) }?.let { r ->
                 select(r[0], r[1]); level = 0; publish()
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 return true
             }
+            // In a narrow margin a number's reach runs a little over the text beside it
+            linkAt(e.x, e.y, margin = false).let { if (it >= 0) { touchLink(it); return true } }
             when {
                 e.y < h * .1f -> onTopEdge?.invoke()
                 mode == Mode.SIDE && abs(e.x - split) < 36f * dp + gutterW / 2 -> { performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); onSpine?.invoke() }
@@ -2444,6 +2617,12 @@ class ReaderView(c: Context) : View(c) {
             .put("marks", article?.marks?.size ?: 0)
             .put("notes", article?.notes?.size ?: 0)
             .put("entries", entries.size)
+            .put("links", refs.size)
+            .put("openLink", refs.getOrNull(openLink)?.n ?: 0)
+            .put("linksHere", JSONArray().apply { if (!closed) for (s in 0..1) pageOnSide(s)?.let { p -> numbers(p, s).forEach { m ->
+                val left = mode == Mode.SIDE && s == 0
+                put(JSONArray(listOf(refs[m.i].n, (if (left) m.x - m.w / 2 else m.x + m.w / 2).toInt(), (m.y - m.size * .35f).toInt(), (if (left) m.x - m.w else m.x).toInt(), (if (left) m.x else m.x + m.w).toInt())))
+            } } })
             .put("beckon", if (beckonE > beckonS) JSONArray(listOf(beckonS, beckonE)) else JSONObject.NULL)
             .put("plates", plateFiles.size)
             .put("onPlate", held?.let { "${Pager.plateOf(it) + 1}:${listOf("tissue", "plate", "turned")[Pager.faceOf(it)]}" } ?: JSONObject.NULL)

@@ -42,7 +42,7 @@ object Options {
 
     const val TAP_TURN_NOTE = "Tap a page's outer edge to turn it, as well as by hand"
     const val SOUND_NOTE = "Real page recordings; silent when the phone is"
-    const val GUIDE_NOTE = "Turning, the ribbon, selecting, marking, folding a corner"
+    const val GUIDE_NOTE = "Turning, the ribbon, selecting, marking, links in the margin, folding a corner"
 
     /** The paper the book is printed on: night, sepia, white, or the phone's light. */
     fun paper(a: Activity, chosen: (Stock.Tone) -> Unit) {

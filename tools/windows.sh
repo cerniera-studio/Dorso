@@ -84,7 +84,7 @@ PY
 # ---- The main screen's shape, the book opened in a pop-up window, part way in
 adb shell wm density 280; adb shell wm size 1503x1568; sleep 3
 adb shell am start -W --windowingMode 5 -n $PKG/.MainActivity --ez noguide true >/dev/null; sleep 4   # seeds the shelf
-adb shell am start -W -n $PKG/.MainActivity --es open sample --es at 2200 >/dev/null; sleep 4
+adb shell am start -W -n $PKG/.MainActivity --es open sample --es at 1500 >/dev/null; sleep 4
 set -- $(task $PKG); id=$1; mode=$2
 echo "task: $id $mode" | tee -a $out
 if [ "$mode" != freeform ]; then
@@ -106,6 +106,12 @@ else
     clear_layout; timeout 20 adb shell am task resize "$id" 0 0 740 1568; sleep 2
     narrow=$(fresh); shot narrow
     check "Pop-up window shrunk to 740 px" SINGLE "$wide" "$narrow"
+    # Postille: on one page the links' numbers stand in the narrow outer margin, on the page and off the text
+    r=$(python3 -c "
+import json,sys
+d=json.loads(sys.argv[1]); L=d['linksHere']; t=d['text'][0]
+print(len(L), 'bad' if any(l<t[2] or r>d['view'][0] for n,x,y,l,r in L) else 'clear')" "$narrow")
+    case "$r" in "0 clear") warn "One page: no links on this page to check";; *clear) note "One page: $r link numbers in the margin";; *) fail "One page: link numbers over the text or off the page ($r)";; esac
     # 3. Turned (a pop-up window may keep its size through a turn, so the file isn't cleared:
     # what counts is what is on screen afterwards)
     adb shell settings put system user_rotation 1; sleep 4

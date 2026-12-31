@@ -106,6 +106,12 @@ else
     clear_layout; timeout 20 adb shell am task resize "$id" 0 0 740 1568; sleep 2
     narrow=$(fresh); shot narrow
     check "Pop-up window shrunk to 740 px" SINGLE "$wide" "$narrow"
+    # Postille: on one page the links' numbers stand in the narrow outer margin, on the page and off the text
+    r=$(python3 -c "
+import json,sys
+d=json.loads(sys.argv[1]); L=d['linksHere']; t=d['text'][0]
+print(len(L), 'bad' if any(l<t[2] or r>d['view'][0] for n,x,y,l,r in L) else 'clear')" "$narrow")
+    case "$r" in *clear) note "One page: $r link numbers in the margin";; *) fail "One page: link numbers over the text or off the page ($r)";; esac
     # 3. Turned (a pop-up window may keep its size through a turn, so the file isn't cleared:
     # what counts is what is on screen afterwards)
     adb shell settings put system user_rotation 1; sleep 4

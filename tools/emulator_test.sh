@@ -321,6 +321,31 @@ if [ "$(reads)" -gt "$r0" ]; then
   press Read; sleep 4; adb exec-out screencap -p > shot-links-read.png; margins "in a real page"
   adb shell input keyevent KEYCODE_BACK; sleep 2
   if [ "$(field links)" = "$last" ] || adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | grep -q ReaderActivity; then echo "::notice::links: Back returns to the read you left"; else echo "::error::links: Back did not return to the read"; fail=1; fi
+  # A read from before Postille: the same one with its links taken out of its file, a mark made on it.
+  # Marks offers to bring them back; the place, the mark and every word must stay as they were.
+  adb shell input keyevent KEYCODE_BACK; sleep 2
+  f=$(adb shell "run-as $PKG sh -c 'grep -l wiki/Marginalia files/reads/*.json'" | tr -d '\r' | grep -v sample | head -1); id=$(basename "$f" .json)
+  adb shell run-as $PKG cat "$f" > old.json
+  python3 - <<'PY'
+import json
+a=json.load(open('old.json')); a.pop('linked',None); a['notes']=[[900,960,0]]; a['offset']=850; a['progress']=.2
+for b in a['blocks']: b.pop('l',None)
+json.dump(a,open('old2.json','w'))
+PY
+  adb push old2.json /data/local/tmp/old2.json >/dev/null; adb shell chmod 644 /data/local/tmp/old2.json
+  adb shell "run-as $PKG sh -c 'cat /data/local/tmp/old2.json > $f'"
+  adb shell am start -W -n $PKG/.MainActivity --es read "$id" >/dev/null; sleep 5
+  l0=$(field links); o0=$(offset)
+  adb shell input tap 700 60; sleep 1; press Marks; sleep 1; adb exec-out screencap -p > shot-links-old.png
+  press "Bring back its links"
+  for i in $(seq 1 20); do sleep 2; [ "$(field links)" -gt 0 ] && break; done
+  sleep 1; adb exec-out screencap -p > shot-links-back.png
+  same=$(adb shell run-as $PKG cat "$f" > new.json; python3 -c "
+import json
+a,b=json.load(open('old2.json')),json.load(open('new.json'))
+print([x['t'] for x in a['blocks']]==[x['t'] for x in b['blocks']] and a['notes']==b['notes'])")
+  if [ "$l0" = 0 ] && [ "$(field links)" -gt 50 ] && [ "$(offset)" = "$o0" ] && [ "$same" = True ]; then echo "::notice::links: an older read got its $(field links) links back; words, mark and place kept"
+  else echo "::error::links: older read: $l0 -> $(field links) links, place $o0 -> $(offset), words and marks kept: $same"; fail=1; fi
 else echo "::warning::links: the linked page wasn't shelved within 60 s"; fi
 if crashed; then echo "::error::crash in the links"; fail=1; fi
 adb shell input keyevent KEYCODE_BACK; sleep 2

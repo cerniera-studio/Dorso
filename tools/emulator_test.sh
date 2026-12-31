@@ -324,7 +324,8 @@ if [ "$(reads)" -gt "$r0" ]; then
   # A read from before Postille: the same one with its links taken out of its file, a mark made on it.
   # Marks offers to bring them back; the place, the mark and every word must stay as they were.
   adb shell input keyevent KEYCODE_BACK; sleep 2
-  f=$(adb shell "run-as $PKG sh -c 'grep -l wiki/Marginalia files/reads/*.json'" | tr -d '\r' | grep -v sample | head -1); id=$(basename "$f" .json)
+  f=$(adb shell "run-as $PKG sh -c 'grep -l Marginalia files/reads/*.json'" | tr -d '\r' | grep -v sample | head -1); id=$(basename "$f" .json)
+  [ -n "$f" ] || { echo "::error::links: the shelved read's file wasn't found"; exit 1; }
   adb shell run-as $PKG cat "$f" > old.json
   python3 - <<'PY'
 import json

@@ -43,6 +43,8 @@ class PostilleTest {
         assertEquals("https://medium.com/@ann/story-1", Postille.clean("https://medium.com/@ann/story-1?source=post_page-----09c8---------------------------------------", page))
         assertEquals("https://a.org/?source=rss", Postille.clean("https://a.org/?source=rss", page))
         assertNull(Postille.clean("https://medium.com/m/signin?x=1", page))
+        assertNull(Postille.clean("/topics/flight-57090", page))
+        assertEquals("https://a.org/topics/flight", Postille.clean("https://a.org/topics/flight", page))
         assertEquals(Postille.key("http://www.a.org/x/"), Postille.key("https://a.org/x?utm_medium=y#part"))
         assertEquals("a.org" to "/wiki/Größe", Postille.parts("https://www.a.org/wiki/Gr%C3%B6%C3%9Fe"))
     }

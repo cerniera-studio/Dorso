@@ -134,7 +134,7 @@ class ReaderActivity : Activity() {
         }
         slip = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(px(18), px(14), px(10), px(8))
+            setPadding(px(16), px(14), px(12), px(8))
             elevation = px(10).toFloat()
             isClickable = true        // a tap on it is its own, never the page's beneath
             visibility = View.GONE
@@ -319,14 +319,15 @@ class ReaderActivity : Activity() {
             getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("Link", url))
             b.text = "Copied"
         }
-        slip.addView(acts, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(6); marginStart = -px(8) })
+        slip.addView(acts, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
         val m = px(12)
-        val w = minOf(root.width - 2 * m, px(320)).coerceAtLeast(px(200))
+        // Under the text, clear of the margin, so the numbers beside it can still be reached
+        val w = minOf(l.box.width().toInt(), px(320)).coerceAtLeast(minOf(px(220), root.width - 2 * m))
         slip.layoutParams = (slip.layoutParams as FrameLayout.LayoutParams).apply { width = w }
         slip.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         val h = slip.measuredHeight
-        // Against the margin its number stands in, where the finger already is
-        slip.translationX = if (l.left) m.toFloat() else (root.width - w - m).toFloat()
+        // On its number's side of the page, where the finger already is
+        slip.translationX = (if (l.left) l.box.left else l.box.right - w).coerceIn(m.toFloat(), (root.width - w - m).coerceAtLeast(m).toFloat())
         val below = l.box.bottom + px(8)
         slip.translationY = (if (below + h <= root.height - m) below else l.box.top - h - px(8)).coerceIn(m.toFloat(), (root.height - h - m).coerceAtLeast(m).toFloat())
         if (slip.visibility != View.VISIBLE || was != l.ref.n) {

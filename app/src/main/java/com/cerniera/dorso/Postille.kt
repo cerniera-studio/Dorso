@@ -91,7 +91,7 @@ object Postille {
             if (query.isNotEmpty()) append('?').append(query)
             if (!u.ref.isNullOrEmpty()) append('#').append(u.ref)
         }
-        if (key(out) == key(page) || furniture(u)) return null
+        if (key(out) == key(page) || furniture(u) || tag(u, page)) return null
         return out
     }
 
@@ -101,6 +101,10 @@ object Postille {
         // Medium stamps every link with where on its page it was clicked: source=post_page-----…
         return name.startsWith("utm_") || name in TRACKERS || (name == "source" && "---" in part)
     }
+
+    /** A site's own subject page, linked by its software wherever the subject's name comes up. */
+    private fun tag(u: URL, page: String) = Regex("^/(tags?|topics?)/").containsMatchIn(u.path.lowercase()) &&
+        runCatching { URL(page).host.removePrefix("www.") }.getOrNull() == u.host.removePrefix("www.")
 
     private fun furniture(u: URL): Boolean {
         val h = u.host.lowercase().removePrefix("www."); val p = u.path.lowercase()

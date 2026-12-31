@@ -205,7 +205,7 @@ adb shell am start -W -n $PKG/.MainActivity -a android.intent.action.SEND -t tex
 got=""
 for i in $(seq 1 40); do
   sleep 2
-  got=$(adb shell "run-as $PKG sh -c 'grep -l medium.com files/reads/*.json'" 2>/dev/null | tr -d '\r' | head -1)
+  got=$(adb shell "run-as $PKG sh -c 'grep -l medium.com files/reads/*.json'" 2>/dev/null | grep -v sample | tr -d '\r' | head -1)
   [ -n "$got" ] && break
 done
 adb exec-out screencap -p > shot-medium.png
@@ -310,7 +310,7 @@ if [ "$(field openLink)" = "0" ] && [ "$(offset)" = "$b" ]; then echo "::notice:
 adb shell input tap 700 60; sleep 1; press Marks; sleep 1; adb exec-out screencap -p > shot-links-list.png
 adb shell input keyevent KEYCODE_BACK; sleep 1
 adb shell input keyevent KEYCODE_BACK; sleep 2
-adb shell am start -W -n $PKG/.MainActivity --es open sample --es at 99999 >/dev/null; sleep 5
+adb shell am start -W -n $PKG/.MainActivity --es open sample --es at $at >/dev/null; sleep 5
 last=$(field links); adb shell input tap $(spot $last); sleep 1; adb exec-out screencap -p > shot-links-last.png
 reads() { adb shell "run-as $PKG sh -c 'ls files/reads | wc -l'" | tr -d ' \r'; }
 r0=$(reads); press Shelve; adb exec-out screencap -p > shot-links-shelving.png

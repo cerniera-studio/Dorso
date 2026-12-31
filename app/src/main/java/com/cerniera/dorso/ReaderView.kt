@@ -735,7 +735,7 @@ class ReaderView(c: Context) : View(c) {
         val left = mode == Mode.SIDE && side == 0
         val margin = if (left) r.left - area.left else area.right - r.right
         val gap = min(13f * dp, margin * .3f)
-        val size = (paint.textSize * .58f).coerceIn(10f * dp, 15f * dp)
+        val size = (paint.textSize * .62f).coerceIn(10.5f * dp, 16f * dp)
         val top = lay.getLineTop(starts[page])
         val want = FloatArray(on.size) { k -> r.top + lay.getLineBaseline(lay.getLineForOffset(refs[on[k]].start)) - top }
         val ys = Postille.place(want, max(size * 1.55f, 17f * dp), r.top + size, r.bottom)
@@ -2082,7 +2082,9 @@ class ReaderView(c: Context) : View(c) {
         var end = lay.getPrimaryHorizontal(ve)
         if (ve == le && t[le - 1].isLetter() && t[le].isLetter()) end += lay.paint.measureText("-")
         val gap = lay.width - end
-        if (gap < .5f * dp || gap > lay.width * .5f) 0f else gap / spaces
+        // Squeezed as well as stretched (31 Dec 2026): to fit one more word the breaker may set a line
+        // a little tight, and the layout's measure then runs past the margin the print stops at
+        if (abs(gap) < .5f * dp || gap > lay.width * .5f || gap < -lay.width * .15f) 0f else gap / spaces
     }
 
     /** Where offset [off] sits along its line, justification included. */

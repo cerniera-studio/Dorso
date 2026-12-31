@@ -49,6 +49,10 @@ jobs:
       - name: Test the pagination
         run: gradle :app:testDebugUnitTest --no-daemon -q
 
+      - name: Live links
+        if: always()
+        run: cat app/live.txt; find . -name 'TEST-*.xml' | xargs grep -h -A6 '<failure' | head -60
+
       - name: Name the APK
         run: cp app/build/outputs/apk/debug/app-debug.apk Dorso.apk
 

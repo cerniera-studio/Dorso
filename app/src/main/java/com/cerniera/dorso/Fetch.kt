@@ -12,7 +12,8 @@ import org.jsoup.nodes.Element
 
 /**
  * Turns a shared link into an [Article]: fetch the page, find its article with Readability (the
- * same rules as Firefox's Reader View), and keep only paragraphs, headings and quotations.
+ * same rules as Firefox's Reader View), and keep only paragraphs, headings and quotations,
+ * with the pictures ([Plates]) and where the links lead ([Postille]).
  *
  * Signed-in pages (The Athletic, Medium member stories) come through as their public teaser for
  * now; [Result.teaser] says so. Reading them through your own signed-in session is a later step.
@@ -58,11 +59,11 @@ object Fetch {
     fun parse(url: String, html: String): Result {
         val parsed = runCatching { Readability4J(url, html).parse() }.getOrElse { return Result(null, "Couldn't find an article on that page.") }
         val content: Element = parsed.articleContent ?: return Result(null, "Couldn't find an article on that page.")
-        val blocks = blocksOf(content)
+        val blocks = blocksOf(content, url)
         if (blocks.isEmpty()) return Result(null, "Couldn't find any text on that page.")
         val host = runCatching { URL(url).host.removePrefix("www.").removePrefix("m.") }.getOrDefault("")
         val title = parsed.title?.trim().orEmpty().ifBlank { Jsoup.parse(html).title() }.ifBlank { host }
-        val a = Article(UUID.randomUUID().toString().take(12), url, title, parsed.byline?.trim().orEmpty(), siteName(host), blocks, System.currentTimeMillis())
+        val a = Article(UUID.randomUUID().toString().take(12), url, title, parsed.byline?.trim().orEmpty(), siteName(host), blocks, System.currentTimeMillis(), linked = true)
         // A paywall's teaser: a few hundred words at most
         return Result(a, null, teaser = a.words < 350)
     }
@@ -115,7 +116,7 @@ object Fetch {
 
     private val KEEP = setOf("p", "h1", "h2", "h3", "h4", "blockquote", "li", "pre")
 
-    private fun blocksOf(root: Element): List<Block> {
+    private fun blocksOf(root: Element, page: String): List<Block> {
         val out = ArrayList<Block>()
         val seen = HashSet<String>()
         // Figures that gave a plate: their caption goes with the plate, not into the text
@@ -136,11 +137,13 @@ object Fetch {
             if (e.parents().any { it.tagName() in KEEP }) continue
             val t = e.text().replace(Regex("\\s+"), " ").trim()
             if (t.isEmpty()) continue
+            // Postille: where its links lead, by the characters they lie over
+            val links = runCatching { Postille.links(e, page, t) }.getOrDefault(emptyList())
             out += when (e.tagName()) {
-                "h1", "h2", "h3", "h4" -> Block(Block.HEAD, t)
-                "blockquote" -> Block(Block.QUOTE, t)
-                "li" -> Block(Block.PARA, "• $t")
-                else -> Block(Block.PARA, t)
+                "h1", "h2", "h3", "h4" -> Block(Block.HEAD, t, links = links)
+                "blockquote" -> Block(Block.QUOTE, t, links = links)
+                "li" -> Block(Block.PARA, "• $t", links = links.map { it.copy(start = it.start + 2, end = it.end + 2) })
+                else -> Block(Block.PARA, t, links = links)
             }
         }
         return out

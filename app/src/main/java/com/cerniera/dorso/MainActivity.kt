@@ -6,8 +6,6 @@ import android.os.Bundle
 import android.graphics.Paint
 import android.graphics.Canvas
 import android.graphics.Bitmap
-import android.os.Handler
-import android.os.Looper
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -32,7 +30,6 @@ import com.cerniera.kit.text
  * screen); the reading itself happens in [ReaderActivity].
  */
 class MainActivity : Activity() {
-    private val main = Handler(Looper.getMainLooper())
     private lateinit var screen: Screen
     private lateinit var shelf: LinearLayout
     private lateinit var note: TextView
@@ -206,6 +203,8 @@ class MainActivity : Activity() {
     private fun seedOnce() {
         val p = getSharedPreferences("dorso", MODE_PRIVATE)
         if (p.getInt("sampleV", 0) >= SAMPLE_V) return
+        // Taken off the shelf: a new edition doesn't bring it back
+        if (p.getBoolean("seeded", false) && Store.get(this, "sample") == null) { p.edit().putInt("sampleV", SAMPLE_V).apply(); return }
         // The sample's plates (Tavole, 12 Dec 2026): two drawings, kept like any read's
         val dir = Plates.dir(this, "sample").apply { mkdirs() }
         for (n in listOf("plate-1.jpg", "plate-2.jpg")) runCatching { assets.open(n).use { i -> java.io.File(dir, n).outputStream().use { i.copyTo(it) } } }
@@ -227,10 +226,10 @@ class MainActivity : Activity() {
                 l.startsWith("@plate ") -> l.removePrefix("@plate ").split(" | ", limit = 2).let { blocks += Block(Block.PLATE, it.getOrElse(1) { "" }, it[0].trim()) }
                 i == 1 && l.startsWith("## ") -> byline = l.removePrefix("## ")
                 l.startsWith("## ") -> blocks += Block(Block.HEAD, l.removePrefix("## "))
-                else -> blocks += Block(Block.PARA, l)
+                else -> Postille.inline(l).let { (t, links) -> blocks += Block(Block.PARA, t, links = links) }
             }
         }
-        return Article("sample", SAMPLE_URL, title, byline, "Dorso", blocks, 0L)
+        return Article("sample", SAMPLE_URL, title, byline, "Dorso", blocks, 0L, linked = true)
     }
 
     private fun save(shared: String) {
@@ -245,45 +244,23 @@ class MainActivity : Activity() {
         if (busy) return
         busy = true
         say("Fetching the page…")
-        val app = applicationContext
-        fetcher.execute {
-            val r = Fetch.article(app, url)
-            // A second fetch replaces the preview, keeping its place on the shelf
-            val got = r.article?.let { a -> if (had != null) a.copy(id = had.id, savedAt = had.savedAt) else a }
-            val worse = got != null && had != null && r.teaser && had.words >= got.words
-            // Tavole: the pictures come with the read, fetched once as plates into its own folder
-            val withPlates = if (got != null && !worse && got.blocks.any { it.kind == Block.PLATE }) {
-                main.post { if (here) say("Fetching the pictures…") }
-                Plates.fetch(app, got, url)
-            } else got
-            main.post {
-                busy = false
-                val a = r.article
-                if (a == null || withPlates == null) { if (here) say(r.problem ?: "Couldn't read that page."); return@post }
-                val kept = withPlates
-                if (worse) { if (here) say(teaserNote(url, had!!.words)); return@post }
-                // Kept even if you've left the shelf meanwhile: a shared read is never lost
-                Store.put(app, kept)
-                // A read shared again: what Zibaldone kept from it goes back onto its pages
-                val back = runCatching { Zibaldone.welcomeBack(app, kept) }.getOrDefault(0)
-                Nightstand.refresh(app)
-                if (!here) return@post
-                say(when {
-                    r.teaser -> teaserNote(url, a.words)
-                    back > 0 -> "Saved: ${a.title}. Its $back passage${if (back == 1) "" else "s"} from Zibaldone ${if (back == 1) "is" else "are"} back on its pages."
-                    else -> "Saved: ${a.title}."
-                })
-                fill()
-                if (!r.teaser) ReaderActivity.open(this, kept.id)
-            }
+        Shelving.fetch(applicationContext, url, had, onPictures = { if (here) say("Fetching the pictures…") }) { o ->
+            busy = false
+            if (!here) return@fetch
+            val kept = o.article
+            if (kept == null) { say(o.problem ?: "Couldn't read that page."); return@fetch }
+            if (o.worse) { say(teaserNote(url, o.words)); return@fetch }
+            say(when {
+                o.teaser -> teaserNote(url, o.words)
+                o.back > 0 -> "Saved: ${kept.title}. Its ${o.back} passage${if (o.back == 1) "" else "s"} from Zibaldone ${if (o.back == 1) "is" else "are"} back on its pages."
+                else -> "Saved: ${kept.title}."
+            })
+            fill()
+            if (!o.teaser) ReaderActivity.open(this, kept.id)
         }
     }
 
-    /** One fetch at a time. A fetch under way when the shelf closes is let finish, so its read is kept. */
-    private val fetcher = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val here get() = !isFinishing && !isDestroyed
-
-    override fun onDestroy() { fetcher.shutdown(); super.onDestroy() }
 
     /** The jackets side by side (emulator walk), into files/jackets-<which>.png. */
     private fun jacketSheets() {
@@ -410,13 +387,14 @@ class MainActivity : Activity() {
         const val SAMPLE_URL = "dorso://sample"
         /** What a read's id may look like: it names a file, and can arrive from another app. */
         private val VALID_ID = Regex("^[A-Za-z0-9_-]{1,64}$")
-        /** The sample's edition: a higher number replaces the copy on the shelf (2: with plates). */
-        const val SAMPLE_V = 2
+        /** The sample's edition: a higher number replaces the copy on the shelf (2: with plates; 3: with links). */
+        const val SAMPLE_V = 3
         val DOCTRINE_NOTES = listOf(
             "One sheet" to "The spread is one sheet folded at the spine: a turn carries both pages together, and the arriving page follows the leaving one a little behind.",
             "Turning fast" to "Turn quickly and the running heads and page numbers fall away, leaving only the text; they return when you stop.",
             "No toolbar" to "No toolbar. Pull the ribbon at the head of the spine, or tap the top of a page, for type size, paper, marks and settings; tap the spine to close the book.",
             "Zibaldone" to "Every passage you highlight or underline is copied into Zibaldone, the commonplace book first on the shelf, with where it came from. Tap a passage there to open it at its line, share it with its source, or take it out. Taking a read off the shelf keeps its passages; share the link again and they go back onto its pages.",
+            "Postille" to "An article's links stand as small numbers in the outer margin, level with the words that carry them. Tap one to see where it goes, then shelve it in Dorso, open it or copy it. The ribbon's Marks lists them all; a read saved before links were kept can bring its own back there.",
             "Every shape" to "One page on the upright cover; two short pages on the turned cover; one page each side of the crease when open, the gutter wider than the crease and the camera hole kept clear.",
         )
     }

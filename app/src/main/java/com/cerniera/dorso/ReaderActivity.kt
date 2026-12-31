@@ -47,6 +47,8 @@ class ReaderActivity : Activity() {
     /** The selection's bar: look it up, search it, mark it, copy it. */
     private lateinit var bar: LinearLayout
     private lateinit var root: FrameLayout
+    /** Postille: the slip beside a link's number, saying where it goes (31 Dec 2026). */
+    private lateinit var slip: LinearLayout
     /** The ribbon marker at the head of the spine: pull it, or tap it, for the trim. */
     private lateinit var ribbon: Ribbon
     private var article: Article? = null
@@ -97,6 +99,7 @@ class ReaderActivity : Activity() {
             // Every mark made or rubbed out is copied into Zibaldone as it stands
             onNotes = { article?.let { keep(it); if (book == null) runCatching { Zibaldone.sync(this@ReaderActivity, it) } } }
             onSelection = { sel -> showBar(sel) }
+            onLink = { l -> showLink(l) }
             onShape = { placeRibbon() }
             onCover = { article?.let { keep(it) } }
             onShutTap = { hint() }
@@ -129,6 +132,13 @@ class ReaderActivity : Activity() {
             elevation = px(8).toFloat()
             visibility = View.GONE
         }
+        slip = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(18), px(14), px(10), px(8))
+            elevation = px(10).toFloat()
+            isClickable = true        // a tap on it is its own, never the page's beneath
+            visibility = View.GONE
+        }
         val root = FrameLayout(this)
         root.addView(reader, FrameLayout.LayoutParams(-1, -1))
         ribbon = Ribbon(this, resources.displayMetrics.density).apply {
@@ -142,14 +152,15 @@ class ReaderActivity : Activity() {
         root.addView(ribbon, FrameLayout.LayoutParams(px(60), px(70), Gravity.TOP or Gravity.START))
         root.addView(trim, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = px(6) })
         root.addView(bar, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
+        root.addView(slip, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
         this.root = root
-        shutHint = text("UNFOLD TO READ  ·  SWIPE FOR ANOTHER COVER", 10.5f, Kit.Fixed.IVORY, 500).apply {
+        shutHint = text(SHUT_HINT, 10.5f, Kit.Fixed.IVORY, 500).apply {
             letterSpacing = .2f; gravity = Gravity.CENTER
             setPadding(px(16), px(9), px(16), px(9))
             background = rounded(withAlpha(0x000000, .55f), px(18).toFloat())
-            alpha = 0f
+            alpha = 0f; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        root.addView(shutHint, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(28) })
+        root.addView(shutHint, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { setMargins(px(16), 0, px(16), px(28)) })
         root.setOnApplyWindowInsetsListener { _, insets ->
             val cut = insets.displayCutout?.boundingRects.orEmpty()
             reader.setCutouts(cut.map { Rect(it) })
@@ -182,11 +193,12 @@ class ReaderActivity : Activity() {
     private lateinit var paper: Paper
     private lateinit var shutHint: TextView
 
-    /** On the shut book: unfold to read, swipe for another cover. Rises, waits, sinks. */
-    private fun hint() {
+    /** On the shut book: unfold to read, swipe for another cover. Or a word on something just done. Rises, waits, sinks. */
+    private fun hint(words: String = SHUT_HINT) {
+        shutHint.text = words
         shutHint.animate().cancel()
         shutHint.translationY = px(10).toFloat()
-        shutHint.animate().alpha(1f).translationY(0f).setDuration(Kit.SETTLE).setInterpolator(Kit.ease).withEndAction {
+        shutHint.animate().setStartDelay(0).alpha(1f).translationY(0f).setDuration(Kit.SETTLE).setInterpolator(Kit.ease).withEndAction {
             shutHint.animate().alpha(0f).setStartDelay(2400).setDuration(Kit.GLIDE).start()
         }.start()
     }
@@ -207,7 +219,7 @@ class ReaderActivity : Activity() {
     private fun showMarks() {
         val a = article ?: return
         Sheet.show(this, "Marks") { sh ->
-            if (a.marks.isEmpty() && a.notes.isEmpty()) {
+            if (a.marks.isEmpty() && a.notes.isEmpty() && reader.refs.isEmpty() && !canBringLinks(a)) {
                 sh.body.addView(text("Nothing marked yet. Take a page's top corner and fold it down to mark the page; tap the fold to smooth it out. Press and hold a word to select it, then highlight or underline the passage.", 14.5f, Kit.MUTED).apply { setLineSpacing(0f, 1.3f) })
                 return@show
             }
@@ -231,6 +243,138 @@ class ReaderActivity : Activity() {
                 }
                 sh.body.addView(card)
             }
+            // Postille: the read's links, numbered as in its margin; or, saved before they were kept, a way to have them back
+            if (reader.refs.isNotEmpty() || canBringLinks(a)) {
+                sh.body.addView(eyebrow("Links"), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8); topMargin = if (a.marks.isEmpty() && a.notes.isEmpty()) 0 else px(22) })
+                val card = Card(this)
+                if (reader.refs.isEmpty()) card.row(Row(this, "Bring back its links", "Saved before Dorso kept them. Fetches the page once; your place and marks stay.", null) { sh.dismiss(); bringLinks() })
+                reader.refs.forEachIndexed { i, r ->
+                    card.row(Row(this, "${r.n}  ·  ${r.words}", Postille.parts(r.url).first, null) { sh.dismiss(); reader.goToLink(i) })
+                }
+                sh.body.addView(card)
+            }
+        }
+    }
+
+    // ---- Postille: where a link goes, and what to do with it (31 Dec 2026)
+
+    /** The note open beside the page, the links being fetched, and what each fetch came to. */
+    private var openLink: ReaderView.OpenLink? = null
+    private val fetching = HashSet<String>()
+    private val said = HashMap<String, String>()
+    /** Reads shelved from here, by the link that led to them (it may have led on to another address). */
+    private val shelved = HashMap<String, String>()
+
+    private fun shelvedFrom(url: String): Article? =
+        shelved[url]?.let { Store.get(this, it) } ?: Shelving.onShelf(this, url)
+
+    /**
+     * The slip beside a number: the site in full, so you see whose page it is, the rest of the address
+     * beneath, and three things to do with it. It lies under the link's own words, or over them where
+     * the foot of the page leaves no room, and never on them.
+     */
+    private fun showLink(l: ReaderView.OpenLink?) {
+        val was = openLink?.ref?.n
+        openLink = l
+        if (l == null) {
+            if (slip.visibility == View.VISIBLE) slip.animate().alpha(0f).setDuration(Kit.QUICK).withEndAction { slip.visibility = View.GONE }.start()
+            return
+        }
+        showTrim(false)
+        val url = l.ref.url
+        val (site, rest) = Postille.parts(url)
+        slip.removeAllViews()
+        slip.background = rounded(Kit.RAISED, px(22).toFloat(), Kit.HAIRLINE, px(1))
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = true }
+        head.addView(text("${l.ref.n}", 13f, Kit.CHAMPAGNE, 600).apply { letterSpacing = .06f }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(10) })
+        head.addView(text(site, 17f, Kit.INK, 500).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.START }, LinearLayout.LayoutParams(0, -2, 1f))
+        slip.addView(head, LinearLayout.LayoutParams(-1, -2).apply { marginEnd = px(8) })
+        if (rest.isNotEmpty()) slip.addView(text(rest, 13f, Kit.MUTED).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.2f) },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(3); marginEnd = px(8) })
+        val have = shelvedFrom(url)
+        val state = if (url in fetching) said[url] ?: "Fetching the page…" else said[url] ?: have?.let { "On the shelf · ${it.minutes} min" }
+        if (state != null) slip.addView(text(state, 13f, Kit.CHAMPAGNE, 500), LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8); marginEnd = px(8) })
+        val acts = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun act(label: String, says: String, lead: Boolean = false, onTap: (TextView) -> Unit) = acts.addView(text(label, 15f, if (lead) Kit.GROUND else Kit.INK, 500).apply {
+            gravity = Gravity.CENTER; minHeight = px(48); minWidth = px(64); maxLines = 1
+            setPadding(px(10), px(8), px(10), px(8))
+            // The drawn pill is slimmer than its 48 dp of reach
+            if (lead) background = android.graphics.drawable.InsetDrawable(rounded(Kit.CHAMPAGNE, px(20).toFloat()), 0, px(4), 0, px(4))
+            contentDescription = says
+            pressable()
+            setOnClickListener { onTap(this) }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        when {
+            url in fetching -> act("Shelving…", "Shelving this page") {}
+            // Opened over this read, so Back returns to the line you left
+            have != null -> act("Read", "Read it in Dorso", lead = true) { reader.closeLink(); open(this, have.id, -1, -1, fromBook = true) }
+            else -> act("Shelve", "Put this page on Dorso's shelf", lead = true) { shelve(url) }
+        }
+        act("Open", "Open $site") {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
+                .onSuccess { reader.closeLink() }
+                .onFailure { said[url] = "No app on this phone opens it"; showLink(openLink) }
+        }
+        act("Copy", "Copy the address") { b ->
+            getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("Link", url))
+            b.text = "Copied"
+        }
+        slip.addView(acts, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(6); marginStart = -px(8) })
+        val m = px(12)
+        val w = minOf(root.width - 2 * m, px(320)).coerceAtLeast(px(200))
+        slip.layoutParams = (slip.layoutParams as FrameLayout.LayoutParams).apply { width = w }
+        slip.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        val h = slip.measuredHeight
+        // Against the margin its number stands in, where the finger already is
+        slip.translationX = if (l.left) m.toFloat() else (root.width - w - m).toFloat()
+        val below = l.box.bottom + px(8)
+        slip.translationY = (if (below + h <= root.height - m) below else l.box.top - h - px(8)).coerceIn(m.toFloat(), (root.height - h - m).coerceAtLeast(m).toFloat())
+        if (slip.visibility != View.VISIBLE || was != l.ref.n) {
+            slip.animate().cancel()
+            slip.visibility = View.VISIBLE; slip.alpha = 0f; slip.scaleX = .96f; slip.scaleY = .96f
+            slip.pivotX = if (l.left) 0f else w.toFloat(); slip.pivotY = if (below + h <= root.height - m) 0f else h.toFloat()
+        }
+        slip.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(Kit.QUICK).setInterpolator(Kit.ease).withEndAction(null).start()
+    }
+
+    /** Fetches a link's page onto the shelf while you read on; the slip, or a word at the foot, says how it went. */
+    private fun shelve(url: String) {
+        if (!fetching.add(url)) return
+        said.remove(url)
+        fun show() { openLink?.takeIf { it.ref.url == url }?.let { showLink(it) } }
+        show()
+        // Only secure pages are fetched; nearly every old address answers at its secure one
+        Shelving.fetch(applicationContext, url.replaceFirst(Regex("^http://"), "https://"), null, once = true,
+            onPictures = { said[url] = "Fetching the pictures…"; if (!isDestroyed) show() }) { o ->
+            fetching.remove(url); said.remove(url)
+            val a = o.article
+            when {
+                a == null -> said[url] = o.problem ?: "Couldn't read that page."
+                o.teaser -> { shelved[url] = a.id; said[url] = "On the shelf as a preview: only ${o.words} words came through" }
+                else -> shelved[url] = a.id
+            }
+            if (isFinishing || isDestroyed) return@fetch
+            if (openLink?.ref?.url == url) show()
+            else hint(if (a == null) "COULDN'T SHELVE ${Postille.parts(url).first.uppercase()}" else "ON THE SHELF  ·  ${a.title.uppercase()}")
+        }
+    }
+
+    /** A read from the web, saved before its links were kept. */
+    private fun canBringLinks(a: Article) = book == null && !a.linked && a.url.startsWith("http")
+
+    /** Fetches such a read's page once more, only for its links: the text, your place and your marks stay as they are. */
+    private fun bringLinks() {
+        val id = article?.id ?: return
+        hint("FETCHING ITS LINKS")
+        Shelving.links(applicationContext, article ?: return) { blocks, whole, problem ->
+            val a = article
+            if (isFinishing || isDestroyed || a == null || a.id != id) return@links
+            if (blocks == null) { hint((problem ?: "Couldn't read that page.").uppercase()); return@links }
+            val now = a.copy(blocks = Postille.restore(a.blocks, blocks), linked = whole, offset = reader.currentOffset())
+            article = now
+            keep(now); reader.show(now)
+            val n = reader.refs.size
+            hint(when (n) { 0 -> if (whole) "NO LINKS IN THIS ONE" else "ONLY A PREVIEW CAME THROUGH, WITH NO LINKS"; 1 -> "ITS LINK IS BACK IN THE MARGIN"; else -> "ITS $n LINKS ARE BACK IN THE MARGIN" })
         }
     }
 
@@ -430,6 +574,7 @@ class ReaderActivity : Activity() {
     private fun showTrim(on: Boolean) {
         trim.removeCallbacks(hideTrim)
         if (on && ::bar.isInitialized && reader.hasSelection) reader.clearSelection()
+        if (on) reader.closeLink()
         val far = -(trim.height.takeIf { it > 0 } ?: px(64)).toFloat()
         if (on) {
             if (trim.visibility != View.VISIBLE) { trim.visibility = View.VISIBLE; trim.alpha = 0f; trim.translationY = far }
@@ -448,6 +593,7 @@ class ReaderActivity : Activity() {
         trim.removeCallbacks(hideTrim)
         trim.animate().cancel()
         if (trim.visibility != View.VISIBLE) trim.visibility = View.VISIBLE
+        reader.closeLink()
         val far = -(trim.height.takeIf { it > 0 } ?: px(64)).toFloat()
         trim.translationY = far * (1f - k); trim.alpha = k
         ribbon.drop = k
@@ -576,6 +722,8 @@ class ReaderActivity : Activity() {
 
     /** The spine or Back: onto the shelf, or back to Zibaldone if the read was opened at one of its passages. */
     private fun back() {
+        // Back puts an open note away first, as it would any slip lying on the page
+        if (openLink != null) { reader.closeLink(); return }
         if (!fromBook) { shelf(); return }
         finish()
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
@@ -585,6 +733,7 @@ class ReaderActivity : Activity() {
     override fun onBackPressed() { back() }
 
     companion object {
+        private const val SHUT_HINT = "UNFOLD TO READ  ·  SWIPE FOR ANOTHER COVER"
         const val EXTRA_ID = "id"
         const val EXTRA_AT = "at"
         const val EXTRA_END = "end"

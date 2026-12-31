@@ -10,7 +10,9 @@ import org.json.JSONObject
  * 12 Dec 2026). A plate's [text] is its caption and [img] its picture: the address it came from
  * until it is fetched, then the file's name in the read's own plates folder ([Plates]).
  */
-data class Block(val kind: Int, val text: String, val img: String = "", val marks: Int = 0) {
+data class Block(val kind: Int, val text: String, val img: String = "", val marks: Int = 0,
+                 /** Where its words led in the article (Postille, 31 Dec 2026). */
+                 val links: List<Link> = emptyList()) {
     /**
      * [ENTRY] and [SOURCE] set Zibaldone's commonplace book (17 Dec 2026), never a read: a marked
      * passage (its [marks] the kinds it was marked with, [Zibaldone.HL] and [Zibaldone.UL]) and the
@@ -33,6 +35,8 @@ data class Article(
     var cover: Int = -1,
     /** Highlighted and underlined passages, by character range in the reader's text. */
     val notes: MutableList<Note> = mutableListOf(),
+    /** Its links were kept when it was saved; false for reads from before Postille (31 Dec 2026). */
+    val linked: Boolean = false,
 ) {
     val words get() = blocks.filter { it.kind != Block.PLATE }.sumOf { b -> b.text.split(' ').count { it.isNotBlank() } }
     /** The pictures, in the order they stood in the article. */
@@ -78,21 +82,25 @@ object Store {
     private fun write(a: Article) = JSONObject().apply {
         put("id", a.id); put("url", a.url); put("title", a.title); put("byline", a.byline); put("site", a.site)
         put("savedAt", a.savedAt); put("offset", a.offset); put("progress", a.progress.toDouble()); put("openedAt", a.openedAt)
-        put("cover", a.cover)
+        put("cover", a.cover); put("linked", a.linked)
         put("notes", JSONArray().apply { a.notes.forEach { n -> put(JSONArray().put(n.start).put(n.end).put(n.kind)) } })
         put("marks", JSONArray().apply { a.marks.forEach { m -> put(JSONArray().put(m.offset).put(m.along.toDouble()).put(m.down.toDouble())) } })
-        put("blocks", JSONArray().apply { a.blocks.forEach { b -> put(JSONObject().put("k", b.kind).put("t", b.text).apply { if (b.img.isNotEmpty()) put("i", b.img) }) } })
+        put("blocks", JSONArray().apply { a.blocks.forEach { b -> put(JSONObject().put("k", b.kind).put("t", b.text).apply { 
+            if (b.img.isNotEmpty()) put("i", b.img)
+            if (b.links.isNotEmpty()) put("l", JSONArray().apply { b.links.forEach { l -> put(JSONArray().put(l.start).put(l.end).put(l.url)) } })
+        }) } })
     }
 
     private fun read(s: String): Article {
         val o = JSONObject(s)
         val arr = o.getJSONArray("blocks")
-        val blocks = (0 until arr.length()).map { i -> arr.getJSONObject(i).let { Block(it.getInt("k"), it.getString("t"), it.optString("i")) } }
+        val blocks = (0 until arr.length()).map { i -> arr.getJSONObject(i).let { Block(it.getInt("k"), it.getString("t"), it.optString("i"),
+            links = it.optJSONArray("l")?.let { l -> (0 until l.length()).map { k -> l.getJSONArray(k).let { x -> Link(x.getInt(0), x.getInt(1), x.getString(2)) } } } ?: emptyList()) } }
         return Article(o.getString("id"), o.getString("url"), o.getString("title"), o.optString("byline"), o.optString("site"),
             blocks, o.getLong("savedAt"), o.optInt("offset"), o.optDouble("progress", 0.0).toFloat(), o.optLong("openedAt"),
             o.optJSONArray("marks")?.let { m -> (0 until m.length()).map { i -> m.getJSONArray(i).let { Mark(it.getInt(0), it.getDouble(1).toFloat(), it.getDouble(2).toFloat()) } }.toMutableList() }
                 ?: mutableListOf(), o.optInt("cover", -1),
             o.optJSONArray("notes")?.let { m -> (0 until m.length()).map { i -> m.getJSONArray(i).let { Note(it.getInt(0), it.getInt(1), it.getInt(2)) } }.toMutableList() }
-                ?: mutableListOf())
+                ?: mutableListOf(), o.optBoolean("linked"))
     }
 }

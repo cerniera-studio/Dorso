@@ -30,6 +30,14 @@ Things the emulator can't show, checked by hand on the Galaxy Z Fold 8 Ultra. Of
 - [x] The platemark, "PLATE II" in champagne and the slanted caption sit well in Sepia, White and Night
 - [x] The sample opens on its frontispiece under its tissue (a new copy of the sample, read from the start)
 
+## Links in the margin (Postille)
+
+- [ ] A newly shared article shows its links as small numbers in the outer margin: easy to find, never in the way of reading
+- [ ] Tapping a number takes that one at the first try, even where several stand close together; its words light up and the slip says where it goes
+- [ ] Shelve fetches the page while you read on; Read opens it, and Back returns to the line you left
+- [ ] Open goes to the browser or the site's own app; Copy gives the address without its trackers
+- [ ] An older read: Marks, then Bring back its links, puts them in its margin with your place and marks unmoved
+
 ## Cover screen
 
 - [x] The six jackets swipe in turn; a tap lifts the corner and says to unfold

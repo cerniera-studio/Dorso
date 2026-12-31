@@ -210,7 +210,7 @@ for i in $(seq 1 40); do
 done
 adb exec-out screencap -p > shot-medium.png
 if [ -n "$got" ]; then
-  words=$(adb shell "run-as $PKG cat $got" | python3 -c "import json,sys; a=json.load(sys.stdin); print(a.get('title',''), '|', sum(len(b.get('t','').split()) for b in a.get('blocks',[])), 'words')" 2>/dev/null)
+  words=$(adb shell "run-as $PKG cat $got" | python3 -c "import json,sys; a=json.load(sys.stdin); print(a.get('title',''), '|', sum(len(b.get('t','').split()) for b in a.get('blocks',[])), 'words,', sum(len(b.get('l',[])) for b in a.get('blocks',[])), 'links')" 2>/dev/null)
   echo "::notice::Medium read saved: $words"
 else
   echo "::warning::Medium read not saved within 80 s (see shot-medium.png)"
@@ -252,6 +252,78 @@ if [ "$(field onPlate)" = "2:plate" ]; then echo "::notice::the plate stays open
 if crashed; then echo "::error::crash on the plates"; fail=1; fi
 adb shell input keyevent KEYCODE_BACK; sleep 2
 size 1503 1568
+
+# Postille (31 Dec 2026): the article's links as numbered notes in the outer margin. Open the sample
+# where three stand on neighbouring lines; every number must lie on the page, clear of the text and of
+# its neighbours. A tap on one opens its slip; Copy, then Shelve (a real page, over the network); the
+# slip stays through night and a turn; a tap elsewhere puts it away; Marks lists them.
+size 1503 1568
+adb shell run-as $PKG cat files/reads/sample.json > sample.json
+at=$(python3 - <<'PY'
+import json
+a=json.load(open('sample.json')); n=len(a['title'])+1+len('  ·  '.join(x for x in (a['site'],a['byline']) if x))+1+1; first=True
+for b in a['blocks']:
+    if b['k']==3: continue
+    if b['t'].startswith('Dorso does not browse'): break
+    n += len(b['t'])+1 + (1 if b['k']==1 else 0) - (1 if first and b['k']==0 else 0)
+    if b['k']==0: first=False
+print(n)
+PY
+)
+adb shell am start -W -n $PKG/.MainActivity --es open sample --es at $at >/dev/null; sleep 5
+adb exec-out screencap -p > shot-links.png
+margins() {  # name
+  layout | python3 -c "
+import json,sys
+d=json.load(sys.stdin); L=d['linksHere']; T=d['text']; vw,vh=d['view']; bad=[]
+for n,x,y,l,r in L:
+    if l<0 or r>vw or y<0 or y>vh: bad.append(f'{n} off the page')
+    if any(l<t[2] and r>t[0] for t in T): bad.append(f'{n} over the text')
+for a in L:
+    for b in L:
+        if a[0]<b[0] and abs(a[1]-b[1])<40 and abs(a[2]-b[2])<20: bad.append(f'{a[0]} and {b[0]} touch')
+print(('::error::' if bad or not L else '::notice::')+f'links $1: {d[\"links\"]} in the read, here {[x[0] for x in L]} '+'; '.join(bad)); sys.exit(1 if bad or not L else 0)" || fail=1
+}
+margins main
+spot() { layout | python3 -c "import json,sys; L=json.load(sys.stdin)['linksHere']; print(*([x[1:3] for x in L if x[0]==$1] or [L[0][1:3]])[0])"; }
+press() {  # a button on the slip, by its words
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml > ui.xml
+  xy=$(python3 -c "
+import re,sys
+m=re.search(r'text=\"$1\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',open('ui.xml').read())
+print((int(m[1])+int(m[3]))//2,(int(m[2])+int(m[4]))//2) if m else sys.exit(1)") || { echo "::error::links: no $1 on the slip"; fail=1; return 1; }
+  adb shell input tap $xy; sleep 1
+}
+n0=$(layout | python3 -c "import json,sys; print(json.load(sys.stdin)['linksHere'][0][0])")
+adb shell input tap $(spot $n0); sleep 1.2; adb exec-out screencap -p > shot-links-open.png
+if [ "$(field openLink)" = "$n0" ]; then echo "::notice::links: a tap opened note $n0"; else echo "::error::links: tapped $n0, open $(field openLink)"; fail=1; fi
+n1=$(( n0 + 2 )); adb shell input tap $(spot $n1); sleep 1.2; adb exec-out screencap -p > shot-links-third.png
+if [ "$(field openLink)" = "$n1" ]; then echo "::notice::links: straight on to note $n1"; else echo "::error::links: tapped $n1, open $(field openLink)"; fail=1; fi
+press Copy; adb exec-out screencap -p > shot-links-copied.png
+adb shell cmd uimode night yes; sleep 3; adb exec-out screencap -p > shot-links-night.png
+size 1568 1503; sleep 2; adb exec-out screencap -p > shot-links-turned.png
+if [ "$(field openLink)" = "$n1" ]; then echo "::notice::links: the slip kept through night and a turn"; else echo "::error::links: the slip went (open $(field openLink))"; fail=1; fi
+adb shell cmd uimode night no; sleep 2; size 1503 1568
+b=$(offset); adb shell input tap 400 1100; sleep 1
+if [ "$(field openLink)" = "0" ] && [ "$(offset)" = "$b" ]; then echo "::notice::links: a tap on the page put the slip away"; else echo "::error::links: slip still open ($(field openLink)) or the place moved"; fail=1; fi
+# The last link (Marginalia, on Wikipedia) from the list under Marks, and onto the shelf
+adb shell input tap 700 60; sleep 1; press Marks; sleep 1; adb exec-out screencap -p > shot-links-list.png
+adb shell input keyevent KEYCODE_BACK; sleep 1
+adb shell input keyevent KEYCODE_BACK; sleep 2
+adb shell am start -W -n $PKG/.MainActivity --es open sample --es at 99999 >/dev/null; sleep 5
+last=$(field links); adb shell input tap $(spot $last); sleep 1; adb exec-out screencap -p > shot-links-last.png
+reads() { adb shell "run-as $PKG sh -c 'ls files/reads | wc -l'" | tr -d ' \r'; }
+r0=$(reads); press Shelve; adb exec-out screencap -p > shot-links-shelving.png
+for i in $(seq 1 30); do [ "$(reads)" -gt "$r0" ] && break; sleep 2; done
+sleep 2; adb exec-out screencap -p > shot-links-shelved.png
+if [ "$(reads)" -gt "$r0" ]; then
+  echo "::notice::links: a linked page went onto the shelf"
+  press Read; sleep 4; adb exec-out screencap -p > shot-links-read.png; margins "in a real page"
+  adb shell input keyevent KEYCODE_BACK; sleep 2
+  if [ "$(field links)" = "$last" ] || adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | grep -q ReaderActivity; then echo "::notice::links: Back returns to the read you left"; else echo "::error::links: Back did not return to the read"; fail=1; fi
+else echo "::warning::links: the linked page wasn't shelved within 60 s"; fi
+if crashed; then echo "::error::crash in the links"; fail=1; fi
+adb shell input keyevent KEYCODE_BACK; sleep 2
 
 # Every jacket side by side: the sample by day, a long title by night, a read with no author or site
 adb shell am start -W -n $PKG/.MainActivity --es jackets all >/dev/null; sleep 15

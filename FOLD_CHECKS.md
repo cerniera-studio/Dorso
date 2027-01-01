@@ -32,11 +32,11 @@ Things the emulator can't show, checked by hand on the Galaxy Z Fold 8 Ultra. Of
 
 ## Links in the margin (Postille)
 
-- [ ] A newly shared article shows its links as small numbers in the outer margin: easy to find, never in the way of reading
-- [ ] Tapping a number takes that one at the first try, even where several stand close together; its words light up and the slip says where it goes
-- [ ] Shelve fetches the page while you read on; Read opens it, and Back returns to the line you left
-- [ ] Open goes to the browser or the site's own app; Copy gives the address without its trackers
-- [ ] An older read: Marks, then Bring back its links, puts them in its margin with your place and marks unmoved
+- [x] A newly shared article shows its links as small numbers in the outer margin: easy to find, never in the way of reading
+- [x] Tapping a number takes that one at the first try, even where several stand close together; its words light up and the slip says where it goes
+- [x] Shelve fetches the page while you read on; Read opens it, and Back returns to the line you left
+- [x] Open goes to the browser or the site's own app; Copy gives the address without its trackers
+- [x] An older read: Marks, then Bring back its links, puts them in its margin with your place and marks unmoved
 
 ## Cover screen
 
@@ -54,4 +54,4 @@ Things the emulator can't show, checked by hand on the Galaxy Z Fold 8 Ultra. Of
 - [x] Cover upright: the shelf in one column, nothing cut off; the book shows its jacket
 - [x] Cover turned: the shelf in one column, nothing cut off; the book shows its jacket
 - [x] Main upright and main turned: the shelf at a comfortable measure; the book open as a spread, the camera hole kept clear
-- [ ] Split screen and pop-up window: one page, held folded back on its spine, the back turn swinging over the spine
+- [x] Split screen and pop-up window: one page, held folded back on its spine, the back turn swinging over the spine
